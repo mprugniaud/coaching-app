@@ -1989,10 +1989,19 @@ function blocMedia(x) {
     ${actions ? `<div class="row">${actions}</div>` : ""}</div></div>`;
 }
 
+/**
+ * Charge, séries et reps : ce que l'élève cherche en arrivant sur l'exo, donc en
+ * grand et en couleur (retour d'élèves, 2026-12-02 : « ça se noie avec le reste »).
+ * La couleur est celle de la cellule dans la feuille de Félix : vert pour
+ * l'échauffement, orange pour le reste (x.ton ; absent d'un programme gardé
+ * d'avant la v1.13.0 → orange). La récup reste discrète.
+ */
 function chipsExo(x) {
-  return [x.charge, x.series && x.series + (Number(x.series) > 1 ? " séries" : " série"),
-          x.reps && (/^\d+$/.test(x.reps) ? x.reps + " reps" : x.reps), x.recup && x.recup !== "-" ? "récup " + x.recup : ""]
-    .filter(Boolean).map((t) => `<span class="badge">${esc(t)}</span>`).join("");
+  const ton = x.ton === "vert" ? "ton-vert" : "ton-orange";
+  const params = [x.charge, x.series && x.series + (Number(x.series) > 1 ? " séries" : " série"),
+                  x.reps && (/^\d+$/.test(x.reps) ? x.reps + " reps" : x.reps)]
+    .filter(Boolean).map((t) => `<span class="badge param ${ton}">${esc(t)}</span>`).join("");
+  return params + (x.recup && x.recup !== "-" ? `<span class="badge">${esc("récup " + x.recup)}</span>` : "");
 }
 
 /** Ce que l'élève a fait la dernière fois sur cet exercice, dans une semaine plus ancienne. */

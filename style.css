@@ -193,7 +193,11 @@ svg.i.anneau .fond { stroke: var(--border); }
 .exo-titre { display: flex; align-items: flex-start; gap: 10px; margin: 14px 0 8px; }
 .exo-titre h2 { font-size: 22px; line-height: 1.2; letter-spacing: -.02em; color: var(--fg); margin: 0; font-weight: 700; flex: 1; }
 .lettre { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; background: var(--accent); color: var(--accent-fg); font-size: 13px; font-weight: 700; margin-right: 6px; vertical-align: 3px; }
-.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; align-items: center; }
+/* Charge, séries, reps : l'info à lire d'un coup d'œil, même fatigué. Le texte long d'une charge peut passer à la ligne. */
+.badge.param { height: auto; min-height: 30px; padding: 4px 12px; font-size: 15px; font-weight: 700; white-space: normal; border-color: transparent; }
+.badge.param.ton-orange { color: var(--accent); background: rgba(255, 107, 26, .14); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.badge.param.ton-vert { color: var(--success); background: var(--success-soft); color: color-mix(in srgb, var(--success) 78%, var(--fg)); }
 .consigne { font-size: 14px; color: var(--fg-muted); margin: 4px 0 6px; }
 .historique { font-size: 13px; color: var(--fg-subtle); display: flex; gap: 6px; align-items: center; margin-bottom: 4px; }
 

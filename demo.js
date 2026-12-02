@@ -6,8 +6,14 @@ function exoDemo(ligne, nom, charge, reps, series, recup, recupSec, consigne, gr
   return {
     ligne: ligne, nom: nom, lien: "", yt: "", video: false, charge: charge, reps: reps,
     series: String(series), nbSeries: series, recup: recup, recupSec: recupSec,
-    consigne: consigne, rpe: rpe || "", commentaire: "", groupe: groupe || ""
+    consigne: consigne, rpe: rpe || "", commentaire: "", groupe: groupe || "", ton: "orange"
   };
+}
+
+/** Cellule verte dans la feuille de Félix : l'échauffement. */
+function echauffement(x) {
+  x.ton = "vert";
+  return x;
 }
 
 const PROGRAMME_DEMO = {
@@ -21,8 +27,8 @@ const PROGRAMME_DEMO = {
       seances: [{
         ref: "bloc-4-2-3", titre: "Séance 1", type: "salle", rpePied: "",
         exos: [
-          exoDemo(3, "Knee to wall", "PDC", "8/côté", 1, "-", 0, "Talon au sol, amplitude contrôlée", "g3"),
-          exoDemo(4, "Shin Box lift", "PDC", "6/côté", 1, "-", 0, "Rotation de hanche contrôlée", "g3"),
+          echauffement(exoDemo(3, "Knee to wall", "PDC", "8/côté", 1, "-", 0, "Talon au sol, amplitude contrôlée", "g3")),
+          echauffement(exoDemo(4, "Shin Box lift", "PDC", "6/côté", 1, "-", 0, "Rotation de hanche contrôlée", "g3")),
           exoDemo(5, "Fente iso", "PDC", "35 s/côté", 2, "45 s", 45, "Tibia relativement vertical, bassin stable"),
           exoDemo(6, "High Pull + Clean", "Barre +27,5 kg", "4", 4, "2'30", 150,
                   "Extension des hanches totale, barre la plus rapide possible"),
