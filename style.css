@@ -257,6 +257,9 @@ textarea:focus, input.champ:focus { border-color: var(--fg-subtle); box-shadow: 
 #repos .temps { position: absolute; inset: 0; display: grid; place-items: center; font-size: 38px; font-weight: 700; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
 #repos .row { justify-content: center; }
 #repos .suivant { font-size: 13px; color: var(--fg-muted); margin-bottom: 12px; }
+#repos .suite-exo { margin: -6px 0 16px; max-width: 340px; }
+#repos .suite-exo b { display: block; font-size: 18px; margin-bottom: 6px; }
+#repos .suite-exo .chips { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
 
 /* --- Menu (action sheet) ------------------------------------------------ */
 .voile { position: fixed; inset: 0; z-index: 20; background: rgba(0, 0, 0, .55); display: flex; align-items: flex-end; justify-content: center; }
@@ -268,6 +271,24 @@ textarea:focus, input.champ:focus { border-color: var(--fg-subtle); box-shadow: 
 .feuille button.danger { color: var(--danger); }
 .feuille button .xs { font-weight: 400; }
 .feuille .rpe { padding: 0 12px 8px; }
+/* Liste des exos de la séance (v1.14.0) */
+/* Frise des exos : un segment par exo (fait / en cours / à venir), touchable → liste */
+.frise { display: flex; align-items: center; gap: 8px; width: 100%; margin: 12px 0 2px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); color: var(--fg-muted); font: inherit; cursor: pointer; }
+.frise:active { background: var(--muted); }
+.frise .segments { flex: 1; display: flex; gap: 4px; }
+.frise .segments span { flex: 1; height: 8px; border-radius: 99px; background: var(--muted-2); }
+.frise .segments span.fait { background: var(--success); }
+.frise .segments span.en-cours { background: var(--accent); }
+.frise svg { color: var(--accent); }
+.etape:empty { display: none; }
+.feuille.programme .liste { max-height: 70vh; overflow-y: auto; }
+.feuille.programme button { padding: 12px; gap: 10px; }
+.feuille.programme button .num { width: 22px; text-align: center; font-size: 12px; font-weight: 600; color: var(--fg-muted); }
+.feuille.programme button.fait { color: var(--fg-muted); }
+.feuille.programme button.fait svg { color: var(--success); }
+.feuille.programme button.en-cours { background: color-mix(in srgb, var(--accent) 14%, transparent); font-weight: 600; }
+.feuille.programme button.en-cours .num { color: var(--accent); }
+.feuille.programme .xs { text-align: right; max-width: 45%; }
 .feuille .rpe button { display: block; height: 44px; padding: 0; border: 1px solid var(--border); background: var(--muted); font: 600 16px "Inter", system-ui, sans-serif; text-align: center; }
 .feuille .rpe button.on { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
 

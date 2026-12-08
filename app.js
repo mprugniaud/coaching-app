@@ -70,6 +70,7 @@ const ICONES = {
   x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
   gauche: '<path d="m15 18-6-6 6-6"/>',
   droite: '<path d="m9 18 6-6-6-6"/>',
+  bas: '<path d="m6 9 6 6 6-6"/>',
   plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
   moins: '<path d="M5 12h14"/>',
   plusieurs: '<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
@@ -881,8 +882,9 @@ function apresSerie(s) {
 
   const sec = Math.max(0, ...groupe.map((x) => x.recupSec || 0));
   if (!sec) return;
-  const suite = reste ? "Série suivante" : "Ensuite : " + S.exos[S.etapes[S.etape + 1][0]].nom;
-  demarrerRepos(sec, suite);
+  const prochain = reste ? null : S.etapes[S.etape + 1][0];
+  const suite = reste ? "Série suivante" : "Ensuite : " + S.exos[prochain].nom;
+  demarrerRepos(sec, suite, prochain);
 }
 
 /** Écart d'une série au programme : « 3 reps @ 30 kg », « 30 kg », ou "". */
@@ -1088,11 +1090,24 @@ let minuteurRepos = null;
 let audio = null;
 let verrouEcran = null;
 
-function demarrerRepos(sec, suite) {
-  etat.seance.repos = { fin: Date.now() + sec * 1000, total: sec, suite: suite || "", sonne: false };
+function demarrerRepos(sec, suite, prochain) {
+  etat.seance.repos = { fin: Date.now() + sec * 1000, total: sec, suite: suite || "", sonne: false,
+                        prochain: prochain == null ? null : prochain };
   pauserVideos();
   sauver();
   afficherRepos();
+}
+
+/**
+ * Sous le minuteur de récup : la série suivante, ou le prochain exo avec ses
+ * pastilles (charge, séries, reps) pour préparer le matériel en soufflant
+ * (retour d'Hippo, 2026-12-08). Récup sauvée avant cette version : texte seul.
+ */
+function blocSuite(R) {
+  const x = R.prochain != null && etat.seance.exos[R.prochain];
+  if (!x) return `<div class="suivant">${esc(R.suite)}</div>`;
+  return `<div class="suivant">Ensuite</div><div class="suite-exo"><b>${esc(x.nom)}</b>
+    <div class="chips">${chipsExo(x)}</div></div>`;
 }
 
 function afficherRepos() {
@@ -1112,7 +1127,7 @@ function afficherRepos() {
     <div class="anneau"><svg viewBox="0 0 150 150"><circle class="fond" cx="75" cy="75" r="66"/>
       <circle class="prog" cx="75" cy="75" r="66" stroke-dasharray="${C}" stroke-dashoffset="0"/></svg>
       <div class="temps"></div></div>
-    <div class="suivant">${esc(R.suite)}</div>
+    ${blocSuite(R)}
     <div class="row"><button class="btn outline" data-a="repos-moins">−15 s</button>
       <button class="btn outline" data-a="repos-plus">+15 s</button>
       <button class="btn" data-a="repos-fin">Passer</button></div>`;
@@ -1957,9 +1972,11 @@ function vueSeance() {
         <div class="titre"><b>${esc(S.titre)}</b><span class="sm muted tnum"><span id="chrono">${mmss(Math.floor(tempsSeanceMs(S, Date.now()) / 1000))}</span> · ${c.faites}/${c.total} séries</span></div>
         <button class="btn icon" data-a="terminer" aria-label="Terminer">${ic("check")}</button>
       </div>
-      <div class="bar mt"><div style="width:${c.total ? Math.round(100 * c.faites / c.total) : 0}%"></div></div>
     </div>
-    <div class="etape">Exercice ${S.etape + 1} / ${S.etapes.length}${superset ? ` <span class="badge accent">${etape.length === 2 ? "Superset" : "Circuit"} · récup après le tour</span>` : ""}</div>
+    <button class="frise" data-a="programme" aria-label="Exercice ${S.etape + 1} sur ${S.etapes.length}, voir la séance">
+      <span class="segments">${S.etapes.map((e, n) => `<span class="${n === S.etape ? "en-cours" : e.every((k) => exoTermine(S.exos[k])) ? "fait" : ""}"></span>`).join("")}</span>
+      <span class="sm tnum">${S.etape + 1}/${S.etapes.length}</span>${ic("bas", "sm")}</button>
+    <div class="etape">${superset ? ` <span class="badge accent">${etape.length === 2 ? "Superset" : "Circuit"} · récup après le tour</span>` : ""}</div>
     ${etape.map((i, k) => carteExo(S.exos[i], i, superset ? String.fromCharCode(65 + k) : "")).join("")}
     <div class="pied">
       <button class="btn outline" data-a="prec" ${S.etape ? "" : "disabled"}>${ic("gauche")}Précédent</button>
@@ -2099,8 +2116,30 @@ function feuilleRPE(m) {
     <button data-a="menu-fermer">${ic("x")}Annuler</button></div></div>`;
 }
 
+/**
+ * Toute la séance d'un coup d'œil (retour d'Hippo, 2026-12-08 : voir les
+ * prochains exos sans quitter l'écran). Faits cochés et grisés, exo en cours
+ * surligné, les autres avec leurs paramètres. Toucher un exo y va.
+ */
+function feuilleProgramme() {
+  const S = etat.seance;
+  const resume = (x) => [x.charge, x.series && x.reps ? x.series + " × " + x.reps : x.reps || x.series].filter(Boolean).join(" · ");
+  const lignes = S.etapes.map((etape, n) => etape.map((i, k) => {
+    const x = S.exos[i];
+    const etat_ = n === S.etape ? "en-cours" : exoTermine(x) ? "fait" : "";
+    const repere = etat_ === "fait" ? ic(x.saute ? "sauter" : "check", "sm")
+      : `<span class="num">${n + 1}${etape.length > 1 ? String.fromCharCode(65 + k) : ""}</span>`;
+    return `<button class="${etat_}" data-a="aller-etape" data-v="${n}">${repere}
+      <span class="grow">${esc(x.nom)}</span><span class="xs muted tnum">${esc(x.saute ? "sauté" : resume(x))}</span></button>`;
+  }).join("")).join("");
+  return `<div class="voile" data-a="menu-fermer"><div class="feuille programme" data-a="rien">
+    <div class="poignee"></div><div class="titre">${esc(S.titre)} · ${S.etapes.length} exercices</div>
+    <div class="liste">${lignes}</div></div></div>`;
+}
+
 function vueMenu() {
   if (etat.menu && etat.menu.rpe) return feuilleRPE(etat.menu);
+  if (etat.menu === "programme") return feuilleProgramme();
   if (etat.menu === "seance") {
     return `<div class="voile" data-a="menu-fermer"><div class="feuille" data-a="rien">
       <div class="poignee"></div><div class="titre">${esc(etat.seance.titre)}</div>
@@ -2835,6 +2874,17 @@ const actions = {
     rendre();
     const z = document.querySelector(`textarea[data-i="${d.i}"]`);
     if (z) z.focus();
+  },
+  "programme": () => { etat.menu = "programme"; history.pushState({ vue: etat.vue, menu: true }, ""); rendre(); },
+  "aller-etape": (d) => {
+    const S = etat.seance;
+    if (d.v !== S.etape) {
+      if (d.v > S.etape) jouerSon("exo");
+      S.etape = d.v;
+      sauver();
+    }
+    fermerMenuOuRendre();
+    window.scrollTo(0, 0);
   },
   "prec": () => changerEtape(-1),
   "suiv": () => changerEtape(1),
