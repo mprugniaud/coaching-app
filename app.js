@@ -65,6 +65,7 @@ const etat = {
 // Tracés Lucide (ISC), en ligne : rien à charger, marche hors réseau.
 const ICONES = {
   check: '<path d="M20 6 9 17l-5-5"/>',
+  cloche: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
   pause: '<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>',
   lecture: '<polygon points="6 3 20 12 6 21 6 3"/>',
   x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
@@ -583,6 +584,7 @@ async function majProgramme(silencieux) {
     etat.prog = rep;
     etat.majA = Date.now();
     await kvSet("programme", rep);
+    notifsEleveRenouveler();
     if (!silencieux) toast("Programme à jour");
   } catch (err) {
     if (!silencieux) toast("Mise à jour impossible : " + err.message, 5000);
@@ -596,6 +598,62 @@ async function majProgramme(silencieux) {
  * La séance en cours garde sa copie des exos : on y reporte les liens et la
  * présence au Drive relus (un lien corrigé dans la feuille entre-temps).
  */
+/* ============ NOTIFICATIONS « NOUVELLE SÉANCE » (v1.16.0) ============ */
+// Le passage du VPS repère une séance ou une semaine ajoutée par Félix et, une
+// fois qu'elle n'a plus bougé depuis 30 min, l'annonce (Pilotage : annonceEleve_).
+// Abonnement envoyé au Pilotage (action notifsEleve) ; outils partagés avec
+// l'app de Félix : abonnementPush, appareil (coach.js).
+
+/** indisponible | installer (iPhone, pas depuis l'icône) | bloquees | activees | proposer */
+function etatNotifsEleve() {
+  if (etat.config.demo || !("Notification" in window) || !("PushManager" in window) || !navigator.serviceWorker) return "indisponible";
+  if (!etat.prog || !etat.prog.vapid) return "indisponible";
+  if (estIOS() && !estInstallee()) return "installer";
+  if (Notification.permission === "denied") return "bloquees";
+  if (Notification.permission === "granted" && etat.prog.abonnements) return "activees";
+  return "proposer";
+}
+
+async function envoyerAbonnementEleve() {
+  const sub = await abonnementPush(etat.prog.vapid);
+  const r = await posterJSON(etat.config.url, { action: "notifsEleve", cle: etat.config.cle, op: "abonner",
+                                                 abonnement: sub.toJSON(), appareil: appareil() });
+  if (!r.ok) throw new Error(r.erreur || "refusé");
+  etat.prog.abonnements = r.abonnements;
+  kvSet("programme", etat.prog);
+}
+
+async function activerNotifsEleve() {
+  if (estIOS() && !estInstallee()) { toast("Installe d'abord l'app sur l'écran d'accueil, puis ouvre-la depuis son icône.", 6000); return; }
+  const perm = await Notification.requestPermission();
+  if (perm !== "granted") { toast("Notifications refusées : tu peux les réactiver dans les réglages du téléphone.", 6000); rendre(); return; }
+  try {
+    await envoyerAbonnementEleve();
+    toast("C'est noté : tu seras prévenu quand Félix ajoute une séance.", 5000);
+  } catch (err) {
+    toast("Activation impossible : " + err.message, 6000);
+  }
+  rendre();
+}
+
+/** Permission déjà donnée : l'abonnement est redonné au serveur (renouvelé par le navigateur, lien régénéré). */
+async function notifsEleveRenouveler() {
+  try {
+    if (etat.config.demo || !("Notification" in window) || Notification.permission !== "granted" || !etat.prog || !etat.prog.vapid) return;
+    await envoyerAbonnementEleve();
+  } catch (err) {}
+}
+
+function carteNotifsEleve() {
+  if (etatNotifsEleve() !== "proposer") return "";
+  try { if (localStorage.getItem("notifs-plus-tard")) return ""; } catch (err) {}
+  return `<div class="card row" style="margin-bottom:12px"><div class="tile">${ic("cloche")}</div>
+    <div class="grow"><h3>Nouvelles séances</h3><p class="xs muted">Être prévenu quand Félix ajoute une séance ou une semaine.</p></div>
+    <div class="stack" style="gap:6px"><button class="btn sm hero-btn" data-a="notifs-eleve">Activer</button>
+      <button class="btn sm ghost" data-a="notifs-plus-tard">Plus tard</button></div></div>`;
+}
+
+
 function majSeanceDepuisProgramme() {
   const S = etat.seance;
   const t = S && trouverSeance(S.ref);
@@ -1704,7 +1762,7 @@ function vueAccueil() {
       ${boutonActualiser("Télécharger mon programme")}</div>` + onglets("seances");
   }
 
-  h += carteProchaine() + tuilesSemaine();
+  h += carteNotifsEleve() + carteProchaine() + tuilesSemaine();
 
   // Toutes les semaines, en liste compacte
   const BADGES_SEMAINE = { courante: "Cette semaine", future: "Semaine prochaine", passee: "Semaine dernière" };
@@ -2304,6 +2362,19 @@ function appliquerTheme(t) {
   if (window.couleurBarre) couleurBarre();
 }
 
+function ligneNotifsEleve() {
+  const e = etatNotifsEleve();
+  if (e === "indisponible") return "";
+  const droite = e === "activees" ? `<span class="badge ok">Activées</span>`
+    : e === "bloquees" ? `<span class="badge danger">Bloquées</span>`
+    : e === "installer" ? `<span class="badge">Installe l'app</span>`
+    : `<button class="btn sm" data-a="notifs-eleve">Activer</button>`;
+  const aide = e === "bloquees" ? "Réactive-les dans les réglages du téléphone (Notifications → FLX Training)."
+    : e === "installer" ? "Sur iPhone, les notifications marchent depuis l'icône de l'écran d'accueil."
+    : "Quand Félix ajoute une séance ou une nouvelle semaine.";
+  return `<div class="item"><div class="grow"><p style="font-weight:500">Notifications</p><p class="xs muted">${aide}</p></div>${droite}</div>`;
+}
+
 function vueReglages() {
   const c = etat.config;
   if (navigator.serviceWorker && navigator.serviceWorker.controller) navigator.serviceWorker.controller.postMessage("version");
@@ -2329,6 +2400,7 @@ function vueReglages() {
         ${estIOS() ? `<p class="xs subtle">${navigator.audioSession ? "iPhone : ta musique continue, mais le bouton silencieux coupe ces sons."
           : "iPhone : ton iOS est trop ancien, ces sons coupent ta musique. Coupe-les si tu écoutes de la musique."}</p>` : ""}</div>
         <button class="btn sm ${etat.sons ? "" : "outline"}" data-a="sons">${etat.sons ? "Activés" : "Coupés"}</button></div>
+      ${ligneNotifsEleve()}
       <div class="item"><div class="grow"><p style="font-weight:500">Vidéos sur le téléphone : ${etat.videos.size}</p>
         <p class="xs muted" id="stockage"></p></div>
         <button class="btn sm danger" data-a="vider-videos" ${etat.videos.size ? "" : "disabled"}>Supprimer</button></div>
@@ -2694,6 +2766,8 @@ const actions = {
   "preparer-seance": (d) => preparerHorsLigne(d.ref, [d.ref]),
   "retour": () => history.back(),
   "reglages": () => naviguer("reglages"),
+  "notifs-eleve": () => activerNotifsEleve(),
+  "notifs-plus-tard": () => { try { localStorage.setItem("notifs-plus-tard", "1"); } catch (err) {} rendre(); },
   "installer": async () => {
     const e = etat.installer;
     if (!e) return;
