@@ -295,6 +295,8 @@ async function demarrer() {
   etat.config = await kvGet("config");
   await lienMagique();
   manifestPersonnel();
+  // Lien coach : l'app de Félix (coach.js), rien de ce qui suit ne la concerne.
+  if (etat.config && etat.config.coach) return coachDemarrer();
   etat.prog = await kvGet("programme");
   etat.seance = await kvGet("encours");
   etat.historique = (await kvGet("historique")) || {};
@@ -399,16 +401,18 @@ async function envoyerDiag() {
  * L'élève a ouvert son lien perso (« #cle=… », QR code de Félix) : l'app se
  * configure toute seule. Le code est retiré de la barre d'adresse aussitôt.
  * Lien d'un AUTRE compte que celui en place : on demande avant de remplacer.
+ * « #coach=… » (lien coach du Pilotage) : l'app de Félix, voir coach.js.
  */
 async function lienMagique() {
   const p = new URLSearchParams(location.hash.slice(1));
-  const cle = p.get("cle") || "";
+  const coach = /^[0-9a-f]{32}$/.test(p.get("coach") || "");
+  const cle = (coach ? p.get("coach") : p.get("cle")) || "";
   if (!/^[0-9a-f]{32}$/.test(cle)) return;
   history.replaceState(null, "", location.pathname);
   const url = p.get("serveur") || SERVEUR;
 
   const c = etat.config;
-  if (c && !c.demo && c.cle === cle && c.url === url) return;           // déjà configurée
+  if (c && !c.demo && c.cle === cle && c.url === url && !!c.coach === coach) return;   // déjà configurée
   // Sur iPhone, l'icône garde le code d'origine (manifestPersonnel) : après un lien
   // régénéré, on ne repose pas la question à chaque lancement.
   const refusDeLIcone = estInstallee() && lireLocal("cle-refusee") === cle;
@@ -419,8 +423,8 @@ async function lienMagique() {
   }
 
   // Nouveau compte : rien de l'ancien ne doit se mélanger (séance en cours, programme, charge, historique).
-  for (const k of ["programme", "charge", "encours", "historique", "demoEnvoi"]) await kvDel(k);
-  etat.config = { url: url, cle: cle, demo: false };
+  for (const k of ["programme", "charge", "encours", "historique", "demoEnvoi", "coach"]) await kvDel(k);
+  etat.config = coach ? { url: url, cle: cle, demo: false, coach: true } : { url: url, cle: cle, demo: false };
   await kvSet("config", etat.config);
   etat.bienvenue = true;
 }
@@ -445,7 +449,7 @@ function estInstallee() {
 
 function lienPerso() {
   const c = etat.config;
-  return c && !c.demo ? new URL("./", location.href).href + "#cle=" + c.cle : "";
+  return c && !c.demo ? new URL("./", location.href).href + (c.coach ? "#coach=" : "#cle=") + c.cle : "";
 }
 
 /**
@@ -1601,6 +1605,11 @@ function rendre() {
   const vues = { config: vueConfig, accueil: vueAccueil, semaine: vueSemaine, apercu: vueApercu, apercuExo: vueApercuExo,
                  charge: vueCharge, declarer: vueDeclarer, programmee: vueProgrammee, aideCharge: vueAideCharge,
                  seance: vueSeance, recap: vueRecap, reglages: vueReglages };
+  // App de Félix : seulement ses écrans (un « retour » vers une vue élève ramène aux élèves).
+  if (etat.config && etat.config.coach) {
+    if (!VUES_COACH[etat.vue]) etat.vue = "coachEleves";
+    Object.assign(vues, VUES_COACH);
+  }
   // « FLX TRAINING » en haut de chaque écran ; la séance l'a dans sa barre fixe,
   // l'écran de bienvenue a le grand logo.
   const avecMarque = !["config", "seance"].includes(etat.vue);
@@ -2604,6 +2613,9 @@ function lireLien(texte) {
   try {
     const u = new URL(String(texte).trim());
     const h = new URLSearchParams(u.hash.slice(1));
+    if (/^[0-9a-f]{32}$/.test(h.get("coach") || "")) {        // lien coach (#coach=…)
+      return { url: h.get("serveur") || SERVEUR, cle: h.get("coach"), demo: false, coach: true };
+    }
     if (/^[0-9a-f]{32}$/.test(h.get("cle") || "")) {          // lien de l'app (#cle=…)
       return { url: h.get("serveur") || SERVEUR, cle: h.get("cle"), demo: false };
     }
@@ -2616,6 +2628,12 @@ function lireLien(texte) {
 }
 
 async function changerConfig(config) {
+  if (config.coach) {                       // l'app de Félix démarre autrement : on relance
+    for (const k of ["programme", "charge", "encours", "historique", "demoEnvoi"]) await kvDel(k);
+    await kvSet("config", config);
+    location.reload();
+    return;
+  }
   etat.config = config;
   etat.prog = null;
   await kvSet("config", config);
@@ -2784,6 +2802,8 @@ const actions = {
     etat.seance = null;
     await kvDel("encours");
     await kvDel("config");
+    await kvDel("coach");
+    if (etat.config.coach) { location.reload(); return; }
     etat.config = null;
     allerA("config");
   },

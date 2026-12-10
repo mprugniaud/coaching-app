@@ -228,7 +228,7 @@ svg.i.anneau .fond { stroke: var(--border); }
 .rpe { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-top: 10px; }
 .rpe button { height: 44px; border-radius: 10px; border: 1px solid var(--border); background: var(--muted); color: var(--fg); font: 600 16px "Inter", system-ui, sans-serif; cursor: pointer; }
 .rpe button.on { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
-textarea, input.champ {
+textarea, input.champ, select.champ {
   font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: 10px;
   padding: 10px 12px; width: 100%; outline: none;
 }
@@ -384,3 +384,44 @@ h1.row .btn.icon { width: 32px; height: 32px; color: var(--fg-muted); }
 }
 #repos.pause .temps-pause { font-size: 56px; font-weight: 700; letter-spacing: -.03em; margin: 8px 0 4px; }
 #repos.pause .suivant { max-width: 320px; }
+
+/* --- App de Félix (mode coach, coach.js, v1.15.0) ------------------------ */
+.onglets button { position: relative; }
+.onglets .pastille {
+  position: absolute; top: 2px; left: calc(50% + 6px); min-width: 18px; height: 18px; padding: 0 5px; border-radius: 99px;
+  background: var(--danger); color: #fff; font: 700 11px/18px "Inter", system-ui, sans-serif; text-align: center;
+}
+.avatar { width: 36px; height: 36px; border-radius: 99px; background: var(--muted); color: var(--fg); display: grid; place-items: center; font-weight: 700; flex: none; }
+.s-ok { color: var(--success); font-weight: 600; }
+.s-encours { color: var(--accent); font-weight: 600; }
+.s-rien { color: var(--danger); font-weight: 600; }
+.s-programmer { color: var(--fg-muted); font-weight: 600; }
+.pastilles { display: inline-flex; gap: 4px; flex: none; }
+.pastilles span, .legende i { width: 10px; height: 10px; border-radius: 99px; display: inline-block; }
+.p-faite { background: var(--success); }
+.p-encours { background: var(--accent); }
+.p-afaire { background: transparent; border: 1.5px solid var(--muted-2); }
+.legende { display: flex; gap: 14px; margin: 8px 4px 0; }
+.legende span { display: inline-flex; gap: 5px; align-items: center; }
+.carte-coach { border-left-width: 4px; }
+.carte-coach.c-alerte { border-left-color: var(--danger); }
+.carte-coach.c-alerte .tile { background: var(--danger-soft); color: var(--danger); }
+.carte-coach.c-finie { border-left-color: var(--success); }
+.carte-coach.c-finie .tile { background: var(--success-soft); color: var(--success); }
+.carte-coach.c-programmer { border-left-color: var(--accent); }
+.carte-coach.c-programmer .tile { color: var(--accent); }
+.carte-coach.c-relancer { border-left-color: var(--fg-subtle); }
+.carte-coach h3 { margin: 2px 0 4px; }
+.genre { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--fg-subtle); display: block; }
+.actions-carte { margin-top: 12px; gap: 8px; flex-wrap: wrap; }
+.actions-carte .grow { flex: 1; }
+.btn.wa { background: #25d366; color: #052e14; border-color: #25d366; text-decoration: none; }
+.btn.icone-seule { width: 34px; padding: 0; }
+.accent-txt { color: var(--accent); }
+.interrupteur { width: 100%; background: none; border: 0; border-top: 1px solid var(--border); text-align: left; color: var(--fg); font: inherit; cursor: pointer; }
+.liste .interrupteur:first-child { border-top: 0; }
+.bascule { width: 42px; height: 24px; border-radius: 99px; background: var(--muted-2); position: relative; flex: none; transition: background .15s; }
+.bascule::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 99px; background: #fff; transition: transform .15s; }
+.bascule.on { background: var(--success); }
+.bascule.on::after { transform: translateX(18px); }
+select.champ.court { width: auto; padding: 6px 8px; }
