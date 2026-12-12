@@ -70,7 +70,7 @@ async function coachDemarrer() {
   coachReabonner();
 
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") coachCharger();
+    if (document.visibilityState === "visible") coachCharger().then(() => coachReabonner(true));
   });
   if (navigator.serviceWorker) {
     navigator.serviceWorker.addEventListener("message", (e) => {
@@ -404,7 +404,11 @@ function vueCoachReglages() {
       <span>à</span><select class="champ court" data-in="coach-regle" data-k="silenceA" aria-label="Fin des heures calmes">${heures("silenceA")}</select></div></div>
     <p class="xs muted" style="margin:8px 4px 0">Règles communes à tous les coachs.</p>`;
   const perm = "Notification" in window ? Notification.permission : "indisponible";
+  // Permission donnée mais plus d'abonnement côté serveur : le navigateur l'a renouvelé, coachReabonner le refait.
+  const retablir = perm === "granted" && !d.abonnements;
+  if (retablir) coachReabonner();
   const etatNotif = perm === "granted" && d.abonnements ? `<b class="txt-rpe-facile">activées</b>`
+    : retablir ? `<b>rétablissement…</b>`
     : perm === "denied" ? `<b class="txt-rpe-max">bloquées</b>` : `<b>désactivées</b>`;
   h += `<h2>Ce téléphone</h2><div class="liste">
     <div class="item"><span class="grow">Notifications</span>${etatNotif}</div>
@@ -412,6 +416,7 @@ function vueCoachReglages() {
     <div class="item"><span class="grow">Version</span><span class="muted" id="version">${esc(etat.versionApp || "…")}</span></div></div>
     <div class="stack mt">
       ${perm === "granted" && d.abonnements ? `<button class="btn outline block" data-a="coach-test">${etat.coachTest ? "Envoyée : elle arrive dans les 5 minutes" : "M'envoyer une notification de test"}</button>`
+        : retablir ? `<button class="btn outline block" data-a="coach-notifs">Rétablir maintenant</button>`
         : `<button class="btn block hero-btn" data-a="coach-notifs">Activer les notifications</button>`}
       <button class="btn ghost block" data-a="changer-lien">Changer de compte</button></div>`;
   if (navigator.serviceWorker && navigator.serviceWorker.controller) navigator.serviceWorker.controller.postMessage("version");
@@ -459,8 +464,7 @@ async function activerNotifications() {
   const perm = await Notification.requestPermission();
   if (perm !== "granted") { toast("Notifications refusées : réactive-les dans les réglages du téléphone.", 6000); rendre(); return; }
   try {
-    const sub = await abonnementPush(vapid);
-    const r = await coachPost("abonner", { abonnement: sub.toJSON(), appareil: appareil() });
+    const r = await abonnerEtEnvoyer(vapid, (json) => coachPost("abonner", { abonnement: json, appareil: appareil() }));
     if (!r.ok) throw new Error(r.erreur);
     etat.coach.abonnements = r.abonnements;
     kvSet("coach", etat.coach);
@@ -484,13 +488,36 @@ async function abonnementPush(vapid) {
   return sub || reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: cle });
 }
 
-/** À chaque lancement, si la permission est donnée : l'abonnement est redonné au serveur (lien régénéré, abonnement renouvelé par le navigateur). */
-async function coachReabonner() {
+/**
+ * Abonne ce téléphone et donne l'abonnement au serveur (envoyer(json) → réponse).
+ * Le serveur répond { mort: true } s'il a déjà vu cette adresse refusée (410) :
+ * Chrome Android renouvelle parfois l'abonnement sans prévenir la page et peut
+ * garder l'ancienne adresse ; on la jette et on en recrée une (v1.16.1).
+ */
+async function abonnerEtEnvoyer(vapid, envoyer) {
+  let sub = await abonnementPush(vapid);
+  let r = await envoyer(sub.toJSON());
+  if (r && r.mort) {
+    try { await sub.unsubscribe(); } catch (err) {}
+    sub = await abonnementPush(vapid);
+    r = await envoyer(sub.toJSON());
+  }
+  return r;
+}
+
+/**
+ * Au lancement et au retour dans l'app (30 min au plus souvent), si la permission
+ * est donnée : l'abonnement est redonné au serveur, sans rien demander. Rattrape
+ * un abonnement renouvelé par le navigateur (l'app affichait « Activer »).
+ */
+async function coachReabonner(retour) {
   try {
     if (!("Notification" in window) || Notification.permission !== "granted" || !etat.coach || !etat.coach.vapid) return;
-    const sub = await abonnementPush(etat.coach.vapid);
-    const r = await coachPost("abonner", { abonnement: sub.toJSON(), appareil: appareil() });
-    if (r.ok && etat.coach.abonnements !== r.abonnements) { etat.coach.abonnements = r.abonnements; rendre(); }
+    if (retour && etat.coach.abonnements && Date.now() - (etat.coachReabonneA || 0) < 30 * 60000) return;
+    if (Date.now() - (etat.coachReabonneA || 0) < 10000) return;      // un essai à la fois (l'écran se redessine)
+    etat.coachReabonneA = Date.now();
+    const r = await abonnerEtEnvoyer(etat.coach.vapid, (json) => coachPost("abonner", { abonnement: json, appareil: appareil() }));
+    if (r && r.ok && etat.coach.abonnements !== r.abonnements) { etat.coach.abonnements = r.abonnements; kvSet("coach", etat.coach); rendre(); }
   } catch (err) {}
 }
 

@@ -611,16 +611,19 @@ function etatNotifsEleve() {
   if (estIOS() && !estInstallee()) return "installer";
   if (Notification.permission === "denied") return "bloquees";
   if (Notification.permission === "granted" && etat.prog.abonnements) return "activees";
+  // Permission donnée mais plus d'abonnement côté serveur (renouvelé par le navigateur) : refait sans rien demander.
+  if (Notification.permission === "granted") return "retablir";
   return "proposer";
 }
 
 async function envoyerAbonnementEleve() {
-  const sub = await abonnementPush(etat.prog.vapid);
-  const r = await posterJSON(etat.config.url, { action: "notifsEleve", cle: etat.config.cle, op: "abonner",
-                                                 abonnement: sub.toJSON(), appareil: appareil() });
+  const r = await abonnerEtEnvoyer(etat.prog.vapid, (json) => posterJSON(etat.config.url,
+    { action: "notifsEleve", cle: etat.config.cle, op: "abonner", abonnement: json, appareil: appareil() }));
   if (!r.ok) throw new Error(r.erreur || "refusé");
+  const change = etat.prog.abonnements !== r.abonnements;
   etat.prog.abonnements = r.abonnements;
   kvSet("programme", etat.prog);
+  if (change && ["accueil", "reglages"].includes(etat.vue)) rendre();
 }
 
 async function activerNotifsEleve() {
@@ -638,6 +641,8 @@ async function activerNotifsEleve() {
 
 /** Permission déjà donnée : l'abonnement est redonné au serveur (renouvelé par le navigateur, lien régénéré). */
 async function notifsEleveRenouveler() {
+  if (Date.now() - (etat.notifsRenouveleesA || 0) < 10000) return;   // un essai à la fois
+  etat.notifsRenouveleesA = Date.now();
   try {
     if (etat.config.demo || !("Notification" in window) || Notification.permission !== "granted" || !etat.prog || !etat.prog.vapid) return;
     await envoyerAbonnementEleve();
@@ -2364,13 +2369,16 @@ function appliquerTheme(t) {
 
 function ligneNotifsEleve() {
   const e = etatNotifsEleve();
+  if (e === "retablir") notifsEleveRenouveler();
   if (e === "indisponible") return "";
   const droite = e === "activees" ? `<span class="badge ok">Activées</span>`
     : e === "bloquees" ? `<span class="badge danger">Bloquées</span>`
     : e === "installer" ? `<span class="badge">Installe l'app</span>`
+    : e === "retablir" ? `<span class="badge">Rétablissement…</span>`
     : `<button class="btn sm" data-a="notifs-eleve">Activer</button>`;
   const aide = e === "bloquees" ? "Réactive-les dans les réglages du téléphone (Notifications → FLX Training)."
     : e === "installer" ? "Sur iPhone, les notifications marchent depuis l'icône de l'écran d'accueil."
+    : e === "retablir" ? "Ton téléphone a renouvelé son abonnement : il est refait tout seul."
     : "Quand Félix ajoute une séance ou une nouvelle semaine.";
   return `<div class="item"><div class="grow"><p style="font-weight:500">Notifications</p><p class="xs muted">${aide}</p></div>${droite}</div>`;
 }

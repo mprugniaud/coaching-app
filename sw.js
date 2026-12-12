@@ -7,7 +7,7 @@
  *   GitHub vX.Y.Z du dépôt) : correctif → Y+1 ; nouvelle fonction → X+1, Y=0 ;
  *   gros changement → 2.0.0. (Avant le 2026-10-25 : ma-seance-v1…v20 = v1.0.0.)
  */
-const VERSION = "flx-v1.16.0";
+const VERSION = "flx-v1.16.1";
 const FICHIERS = [
   "./", "index.html", "style.css", "app.js", "coach.js", "db.js", "sync.js", "demo.js",
   "manifest.webmanifest", "icon-192.png", "icon-512.png", "icon.svg", "favicon-32.png",
@@ -90,6 +90,33 @@ self.addEventListener("push", function (e) {
     ? self.navigator.setAppBadge(m.badge).catch(function () {}) : Promise.resolve();
   e.waitUntil(Promise.all([montrer, badge]));
 });
+
+/*
+ * Abonnement renouvelé par le navigateur (v1.16.1) : le nouveau est redonné au
+ * Pilotage sans attendre que l'app soit ouverte. Firefox et Safari (donc iPhone)
+ * envoient cet événement ; Chrome non (vu le 2026-12-12 : abonnement tombé en
+ * 410 sans prévenir), l'app le rattrape alors à sa prochaine ouverture.
+ */
+self.addEventListener("pushsubscriptionchange", function (e) {
+  e.waitUntil(reabonnerDepuisSW(e.oldSubscription, e.newSubscription).catch(function () {}));
+});
+
+async function reabonnerDepuisSW(ancien, nouveau) {
+  const config = await kvGet("config");
+  if (!config || config.demo || !config.url || !config.cle) return;
+  let sub = nouveau;
+  if (!sub) {
+    const cle = ancien && ancien.options && ancien.options.applicationServerKey;
+    if (!cle) return;
+    sub = await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: cle });
+  }
+  const ua = self.navigator.userAgent;
+  const appareil = /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) ? "iPad" : /Android/.test(ua) ? "Android" : "Ordinateur";
+  const corps = config.coach
+    ? { action: "coach", coach: config.cle, op: "abonner", abonnement: sub.toJSON(), appareil: appareil }
+    : { action: "notifsEleve", cle: config.cle, op: "abonner", abonnement: sub.toJSON(), appareil: appareil };
+  await posterJSON(config.url, corps);   // sync.js (text/plain : pas de requête préalable CORS)
+}
 
 // Toucher la notification : l'app s'ouvre (ou revient au premier plan) sur la carte.
 self.addEventListener("notificationclick", function (e) {
