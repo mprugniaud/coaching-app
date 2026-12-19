@@ -70,7 +70,7 @@ function fatigueMuscles(m, t) {
       const age = (t - quand) / 3600000, reste = Math.pow(0.5, age / T);
       res[g].somme += u * reste;
       res[g].termes.push({ t: quand, u, T });
-      res[g].apports.push({ jour: jourMuscle(quand) + " · " + titre, lignes: lignes[g] || [],
+      res[g].apports.push({ quand, jour: jourMuscle(quand) + " · " + titre, lignes: lignes[g] || [],
         bilan: virgule(parMuscle[g], 1) + " séries dures = " + virgule(u, 2) + " u · il en reste " + Math.round(reste * 100) +
                " % (" + Math.round(age) + " h, demi-vie " + Math.round(T) + " h" + (nouveaux[g] ? ", exo nouveau" : "") + ") = " + virgule(u * reste, 2) });
     });
@@ -105,6 +105,7 @@ function fatigueMuscles(m, t) {
   const somme = (l, h) => l.reduce((s, x) => (h < x.t ? s : s + x.u * Math.pow(0.5, (h - x.t) / 3600000 / x.T)), 0);
   MUSCLES.forEach((g) => {
     const r = res[g];
+    r.apports.sort((a, b) => a.quand - b.quand);   // séances puis sports mêlés : dans l'ordre où ils ont eu lieu
     r.score = 1 - Math.exp(-r.somme);
     r.etat = r.score > FATIGUE.fatigue ? 2 : r.score >= FATIGUE.pret ? 1 : 0;
     r.pretDans = 0;
@@ -271,6 +272,44 @@ function musclesDynamique(e) {
   return { res, etiq: etiq.join(""), liste: detail + groupes + `<p class="xs muted mt">Prêts : ${prets.join(", ") || "aucun"}.</p>` };
 }
 
+/**
+ * Courbe du muscle choisi sur les 5 jours à venir, juste au-dessus du curseur (même largeur) :
+ * on voit le score redescendre à travers les zones fatigué / récupère / prêt, la ligne orange
+ * suit le curseur. Sans nouvelle séance (ce qui est prévu n'est pas compté).
+ * Zones et courbe en SVG étiré (preserveAspectRatio="none") ; jours en HTML pour ne pas déformer le texte.
+ */
+const COURBE_HEURES = 120;
+function courbeMuscle(e) {
+  const m = e && e.muscles;
+  if (!m || !etat.muscleSel) return "";
+  const g = MUSCLES[etat.muscleSel - 1], maintenant = Date.now();
+  const termes = fatigueMuscles(m, maintenant)[g].termes;
+  const score = (h) => 1 - Math.exp(-termes.reduce((s, x) => s + x.u * Math.pow(0.5, (maintenant + h * 3600000 - x.t) / 3600000 / x.T), 0));
+  const H = 60, y = (v) => (H * (1 - Math.min(v, 1))).toFixed(1), x = (h) => (h / COURBE_HEURES * 100).toFixed(2);
+  const points = [];
+  for (let h = 0; h <= COURBE_HEURES; h += 2) points.push(x(h) + "," + y(score(h)));
+  const hc = etat.musclesHeures || 0, sc = score(hc);
+  // Minuits et noms des jours (au milieu de chaque journée visible)
+  const debut = new Date(maintenant), lignes = [], jours = [];
+  for (let j = 0; j <= 6; j++) {
+    const minuit = new Date(debut.getFullYear(), debut.getMonth(), debut.getDate() + j).getTime();
+    const hm = (minuit - maintenant) / 3600000, hs = hm + 24;
+    if (hm > 0 && hm < COURBE_HEURES) lignes.push(`<line x1="${x(hm)}" x2="${x(hm)}" y1="0" y2="${H}" class="c-minuit"/>`);
+    const a = Math.max(hm, 0), b = Math.min(hs, COURBE_HEURES);
+    if (b - a >= 9) jours.push(`<span style="left:${x((a + b) / 2)}%">${j === 0 ? "auj." : new Date(minuit).toLocaleDateString("fr-FR", { weekday: "short" })}</span>`);
+  }
+  return `<div class="courbe-titre xs"><span>${esc(NOMS_MUSCLES[g])} dans les 5 jours</span><span>sans nouvelle séance</span></div>
+    <div class="courbe-zone"><svg viewBox="0 0 100 ${H}" preserveAspectRatio="none" aria-hidden="true">
+      <rect x="0" y="0" width="100" height="${y(FATIGUE.fatigue)}" class="c-fatigue"/>
+      <rect x="0" y="${y(FATIGUE.fatigue)}" width="100" height="${(y(FATIGUE.pret) - y(FATIGUE.fatigue)).toFixed(1)}" class="c-recupere"/>
+      ${lignes.join("")}
+      <polyline points="${points.join(" ")}" class="c-courbe"/>
+      <line x1="${x(hc)}" x2="${x(hc)}" y1="0" y2="${H}" class="c-curseur"/></svg>
+      <span class="c-point" style="left:${x(hc)}%;top:${(1 - Math.min(sc, 1)) * 100}%;background:${COULEURS_ETAT[sc > FATIGUE.fatigue ? 2 : sc >= FATIGUE.pret ? 1 : 0]}"></span>
+      <span class="c-seuil" style="top:${(1 - FATIGUE.fatigue) * 100}%">fatigué</span><span class="c-seuil" style="top:${(1 - FATIGUE.pret) * 100}%">prêt ↓</span></div>
+    <div class="courbe-jours xs">${jours.join("")}</div>`;
+}
+
 /** Bloc « Fatigue musculaire » de la fiche élève. */
 function blocMuscles(e) {
   const m = e && e.muscles;
@@ -290,8 +329,9 @@ function blocMuscles(e) {
   return `<div class="card muscles mt" id="muscles">
     <div class="row between"><h3>Fatigue <span style="color:#f07a26">musculaire</span></h3><span class="xs" id="muscles-quand">${h ? "+ " + dureeCourte(h) : "maintenant"}</span></div>
     ${corps}
-    <label class="row between xs" for="muscles-heures"><span>Voir dans</span><b id="muscles-dans">${h ? "+ " + dureeCourte(h) + " (" + quandMuscle(Date.now() + h * 3600000) + ")" : "maintenant"}</b></label>
-    <input id="muscles-heures" type="range" min="0" max="120" step="3" value="${h}" data-in="muscles-heures">
+    <label class="row between xs" for="muscles-heures" style="margin-top:10px"><span>Voir dans</span><b id="muscles-dans">${h ? "+ " + dureeCourte(h) + " (" + quandMuscle(Date.now() + h * 3600000) + ")" : "maintenant"}</b></label>
+    <div id="muscles-courbe">${courbeMuscle(e)}</div>
+    <input id="muscles-heures" type="range" min="0" max="120" step="6" value="${h}" data-in="muscles-heures">
     <div class="row muscles-legende xs"><span><i style="background:#3b3f47"></i>Prêt</span><span><i style="background:#8a4a28"></i>Récupère</span><span><i style="background:#f07a26"></i>Fatigué</span></div>
     ${m.sansMuscles ? `<p class="xs" style="color:#c9ccd3">${m.sansMuscles} exo${m.sansMuscles > 1 ? "s" : ""} sans muscles au glossaire (colonne Muscles) : pas comptés.</p>` : ""}
     </div><div id="muscles-liste">${dyn.liste}</div>`;
@@ -324,6 +364,8 @@ function majMuscles() {
   const dans = document.getElementById("muscles-dans"), quand = document.getElementById("muscles-quand");
   if (dans) dans.textContent = h ? "+ " + dureeCourte(h) + " (" + quandMuscle(Date.now() + h * 3600000) + ")" : "maintenant";
   if (quand) quand.textContent = h ? "+ " + dureeCourte(h) : "maintenant";
+  const courbe = document.getElementById("muscles-courbe");
+  if (courbe) courbe.innerHTML = courbeMuscle(e);
   brancherCorps();
 }
 
