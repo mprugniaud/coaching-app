@@ -274,7 +274,9 @@ function musclesDynamique(e) {
 /** Bloc « Fatigue musculaire » de la fiche élève. */
 function blocMuscles(e) {
   const m = e && e.muscles;
-  if (!m) return "";
+  // Pas encore lu côté Pilotage : le VPS relit l'élève au passage suivant (toutes les 5 min).
+  if (!m) return `<div class="card stack mt"><h3>Fatigue musculaire</h3><p class="sm muted">Pas encore calculée : elle arrive au prochain passage (5 min au plus). Actualise ensuite.</p></div>`;
+  if (m.erreur) return `<div class="card stack mt"><h3>Fatigue musculaire</h3><p class="sm muted">Lecture impossible : ${esc(m.erreur)}</p></div>`;
   if (!(m.s || []).length && !(m.sp || []).length) {
     return `<div class="card stack mt"><h3>Fatigue musculaire</h3><p class="sm muted">Aucune séance notée ces 14 derniers jours.</p></div>`;
   }
