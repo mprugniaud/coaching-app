@@ -57,6 +57,7 @@ async function coachDemarrer() {
   etat.coachCarte = null;      // id de la carte ouverte
   etat.coachEleve = null;      // id du classeur de l'élève ouvert
   etat.coachMessage = {};      // id de carte → message WhatsApp modifié
+  etat.coachVideos = {};       // id du fichier Drive → {url} (prête) ou {progres, erreur} (en chargement)
   etat.vue = "coachEleves";
 
   // Ouverte depuis une notification : « #carte=<id> » (sw.js, notificationclick).
@@ -98,7 +99,9 @@ async function coachCharger() {
     toast("Serveur injoignable : " + err.message, 4000);
   } finally {
     etat.coachChargement = false;
-    if (etat.config && etat.config.coach) rendre();
+    // Félix regarde une vidéo : un redessin la couperait.
+    const v = document.querySelector("video.coach-video");
+    if (etat.config && etat.config.coach && !(v && !v.paused)) rendre();
   }
 }
 
@@ -351,8 +354,10 @@ function blocReponse(c, e) {
 }
 
 /**
- * Vidéo envoyée par un élève : elle s'ouvre dans Drive (dossier « Coaching Félix
- * — Vidéos des élèves », partagé au staff), où Félix est connecté à son compte.
+ * Vidéo envoyée par un élève : lue dans l'app (2026-12-19, avant : ouverte dans
+ * Drive, il fallait être connecté au bon compte Google). Téléchargée par le
+ * Pilotage avec le code coach, par morceaux, puis gardée sur le téléphone
+ * (kv « videocoach-<id> », les COACH_VIDEOS_GARDEES dernières). Drive reste en secours.
  */
 function vueCoachVideo(c) {
   const d = c.detail || {}, e = coachEleve(d.classeur);
@@ -361,8 +366,17 @@ function vueCoachVideo(c) {
     <div class="top"><div><h1>${esc(c.eleve)} · ${esc(d.exo || "Vidéo")}</h1>
       <p class="sm muted">${esc([d.seance, d.onglet].filter(Boolean).join(" · "))}${d.seance || d.onglet ? ", " : ""}envoyée ${esc(depuisQuand(c.cree, Date.now()))}${duree ? " · " + esc(duree.trim()) : ""}</p></div></div>`;
   if (d.question) h += `<div class="card stack"><p class="genre">Sa question</p><p>${esc(d.question)}</p></div>`;
-  h += `<button class="btn block hero-btn mt" data-a="coach-video" data-id="${esc(c.id)}">${ic("lecture")}Regarder la vidéo</button>
-    <p class="xs muted" style="margin:6px 4px 0">S'ouvre dans Google Drive (connecte-toi avec ton compte Google si besoin).
+  const v = d.fichier ? etat.coachVideos[d.fichier] : null;
+  if (d.fichier && !v) coachVideoDuTelephone(d.fichier);
+  if (v && v.url) {
+    h += `<video class="coach-video apercu-video mt" src="${esc(v.url)}" controls playsinline preload="metadata"></video>`;
+  } else if (v && v.progres !== undefined && !v.erreur) {
+    h += `<button class="btn block hero-btn mt" disabled>${ic("lecture")}<span id="coach-video-prog">${coachTexteProgres(v.progres)}</span></button>`;
+  } else {
+    h += `<button class="btn block hero-btn mt" data-a="coach-video" data-id="${esc(c.id)}">${ic("lecture")}Regarder la vidéo</button>`;
+    if (v && v.erreur) h += `<p class="xs" style="margin:6px 4px 0;color:var(--danger,#c0392b)">${esc(v.erreur)}</p>`;
+  }
+  h += `<p class="xs muted" style="margin:6px 4px 0">${d.lien ? `<a href="${esc(d.lien)}" target="_blank" rel="noopener">Ouvrir dans Google Drive</a>. ` : ""}
       ${d.cellule ? `Lien aussi dans sa feuille, à côté de l'exo (${esc(d.cellule.split("!").pop())}, « 🎥 Vidéo »).`
         : d.sansFeuille ? `Pas de lien dans sa feuille (${esc(d.sansFeuille)}).` : ""}</p>`;
   return h + blocReponse(c, e);
@@ -452,6 +466,63 @@ function vueCoachReglages() {
       <button class="btn ghost block" data-a="changer-lien">Changer de compte</button></div>`;
   if (navigator.serviceWorker && navigator.serviceWorker.controller) navigator.serviceWorker.controller.postMessage("version");
   return h + ongletsCoach("reglages");
+}
+
+
+/* ======================= VIDÉOS DES ÉLÈVES (lecture) ===================== */
+
+const COACH_VIDEOS_GARDEES = 8;   // vidéos gardées sur le téléphone de Félix (≈ 10 Mo chacune)
+
+function coachTexteProgres(p) {
+  return "Chargement… " + Math.floor((p || 0) * 100) + " %";
+}
+
+/** Déjà téléchargée ? Alors elle se lit tout de suite, même sans réseau. */
+async function coachVideoDuTelephone(fichier) {
+  etat.coachVideos[fichier] = { verif: true };
+  let blob = null;
+  try { blob = await kvGet("videocoach-" + fichier); } catch (err) {}
+  if (blob && blob.size) etat.coachVideos[fichier] = { url: URL.createObjectURL(blob) };
+  else delete etat.coachVideos[fichier];
+  if (blob && blob.size && etat.vue === "coachCarte") rendre();
+}
+
+async function coachTelechargerVideo(fichier) {
+  const v = etat.coachVideos[fichier];
+  if (v && (v.url || (v.progres !== undefined && !v.erreur))) return;
+  if (!navigator.onLine) { toast("Pas de réseau : la vidéo se charge avec le réseau.", 4000); return; }
+  etat.coachVideos[fichier] = { progres: 0 };
+  rendre();
+  const c = etat.config, morceaux = [];
+  let debut = 0, taille = 1, mime = "video/mp4";
+  try {
+    while (debut < taille) {
+      const r = await fetch(c.url + "?api=videoCoach&coach=" + encodeURIComponent(c.cle) +
+                            "&fichier=" + encodeURIComponent(fichier) + "&debut=" + debut, { redirect: "follow" });
+      const rep = await r.json();
+      if (!rep.ok) throw new Error(rep.erreur || "réponse inattendue");
+      const b = atob(rep.base64), o = new Uint8Array(b.length);
+      for (let i = 0; i < b.length; i++) o[i] = b.charCodeAt(i);
+      if (!o.length) throw new Error("morceau vide");
+      morceaux.push(o);
+      taille = rep.taille; mime = rep.mime || mime; debut += o.length;
+      etat.coachVideos[fichier] = { progres: debut / taille };
+      const el = document.getElementById("coach-video-prog");
+      if (el) el.textContent = coachTexteProgres(debut / taille);
+    }
+    const blob = new Blob(morceaux, { type: mime });
+    try {
+      await kvSet("videocoach-" + fichier, blob);
+      const liste = ((await kvGet("videoscoach")) || []).filter((x) => x !== fichier);
+      liste.unshift(fichier);
+      for (const vieux of liste.splice(COACH_VIDEOS_GARDEES)) await kvDel("videocoach-" + vieux);
+      await kvSet("videoscoach", liste);
+    } catch (err) { /* plein : elle se lit quand même, elle sera rechargée la prochaine fois */ }
+    etat.coachVideos[fichier] = { url: URL.createObjectURL(blob) };
+  } catch (err) {
+    etat.coachVideos[fichier] = { erreur: "Vidéo pas chargée : " + err.message + ". Réessaie, ou ouvre-la dans Drive." };
+  }
+  if (etat.vue === "coachCarte") rendre();
 }
 
 
@@ -579,7 +650,9 @@ const ACTIONS_COACH = {
   },
   "coach-video": (d) => {
     const c = coachCartes().find((x) => x.id === d.id);
-    if (c && c.detail && c.detail.lien) window.open(c.detail.lien, "_blank", "noopener");
+    if (!c || !c.detail) return;
+    if (c.detail.fichier) coachTelechargerVideo(c.detail.fichier);
+    else if (c.detail.lien) window.open(c.detail.lien, "_blank", "noopener");
   },
   "coach-classeur": (d) => { const e = coachEleve(d.id); if (e && e.url) window.open(e.url, "_blank", "noopener"); },
   "coach-notifs": () => activerNotifications(),
