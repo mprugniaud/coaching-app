@@ -2247,7 +2247,7 @@ function feuilleVideo(m) {
   const f = m.fichier;
   let corps;
   if (!f) {
-    // Caméra de l'app (vidéo légère, 480p) si le navigateur la permet ; sinon l'appareil photo du téléphone.
+    // Caméra de l'app (720p avec le son, ≈ 10 Mo pour 30 s) si le navigateur la permet ; sinon l'appareil photo du téléphone.
     const filmer = cameraDispo()
       ? `<button class="btn block hero-btn" style="margin:0 12px 8px;width:calc(100% - 24px)" data-a="video-camera">${ic("camera")}Filmer maintenant</button>`
       : `<label class="btn block hero-btn" style="margin:0 12px 8px;width:calc(100% - 24px)">${ic("camera")}Filmer maintenant
@@ -2306,17 +2306,22 @@ function dureeVideo(url) {
  * L'appareil photo du téléphone filme en 1080p ou 4K (30 à 100 Mo pour 30 s) et
  * une page web ne peut pas lui imposer une qualité : l'envoi prenait plusieurs
  * minutes (≈ 30 s par morceau de 4 Mo). La caméra est donc ouverte DANS l'app
- * (getUserMedia + MediaRecorder) : 480p, sans son, ≈ 1 Mbit/s → 30 s ≈ 4 Mo.
+ * (getUserMedia + MediaRecorder). v1.19.1 : 480p sans son (v1.18.0) jugé trop faible
+ * par Melchior (« il verra rien »), passé en 720p avec le son, ≈ 2,6 Mbit/s → 30 s ≈ 10 Mo
+ * (≈ 1 min d'envoi, contre 30 à 100 Mo pour l'appareil photo).
  * Écran à part (#tournage), hors de rendre() : un redessin couperait l'aperçu.
  */
-const TOURNAGE_DEBIT = 1000000;      // bits/s : assez pour voir un geste
+const TOURNAGE_DEBIT = 2500000;      // bits/s pour l'image
+const TOURNAGE_DEBIT_SON = 96000;    // bits/s pour le son
 const TOURNAGE_MAX_S = 120;          // arrêt automatique
 
 const cameraDispo = () => !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
 
 /** Premier format que le navigateur sait enregistrer : mp4 (iPhone, Chrome récent), sinon webm. */
 function formatTournage() {
-  const f = ["video/mp4;codecs=avc1", "video/mp4", "video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"];
+  // Avec le son : mp4 = H.264 + AAC (iPhone, Chrome récent), webm = VP9/VP8 + Opus.
+  const f = ["video/mp4;codecs=avc1,mp4a.40.2", "video/mp4;codecs=avc1", "video/mp4",
+             "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"];
   return f.find((t) => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) || "";
 }
 
@@ -2324,11 +2329,16 @@ async function ouvrirTournage(face) {
   const t = etat.tournage || (etat.tournage = { face: "environment" });
   if (face) t.face = face;
   if (t.flux) t.flux.getTracks().forEach((p) => p.stop());
+  const video = { facingMode: { ideal: t.face }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } };
   try {
-    t.flux = await navigator.mediaDevices.getUserMedia({
-      audio: false,
-      video: { facingMode: { ideal: t.face }, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30, max: 30 } }
-    });
+    try {
+      t.flux = await navigator.mediaDevices.getUserMedia({ audio: true, video: video });
+    } catch (err) {
+      // Micro refusé ou absent : on filme quand même, sans le son.
+      if (!err || (err.name !== "NotAllowedError" && err.name !== "NotFoundError")) throw err;
+      t.flux = await navigator.mediaDevices.getUserMedia({ audio: false, video: video });
+      toast("Micro refusé : la vidéo sera sans son.", 4000);
+    }
   } catch (err) {
     fermerTournage();
     toast(err && err.name === "NotAllowedError"
@@ -2362,7 +2372,7 @@ function demarrerTournage() {
   if (!t || !t.flux || t.enregistreur) return;
   const type = formatTournage();
   let r;
-  try { r = new MediaRecorder(t.flux, Object.assign({ videoBitsPerSecond: TOURNAGE_DEBIT }, type ? { mimeType: type } : {})); }
+  try { r = new MediaRecorder(t.flux, Object.assign({ videoBitsPerSecond: TOURNAGE_DEBIT, audioBitsPerSecond: TOURNAGE_DEBIT_SON }, type ? { mimeType: type } : {})); }
   catch (err) { toast("Enregistrement impossible sur ce téléphone : choisis une vidéo déjà faite.", 6000); fermerTournage(); return; }
   t.morceaux = [];
   t.secondes = 0;
