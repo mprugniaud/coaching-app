@@ -362,7 +362,9 @@ function vueCoachVideo(c) {
       <p class="sm muted">${esc([d.seance, d.onglet].filter(Boolean).join(" · "))}${d.seance || d.onglet ? ", " : ""}envoyée ${esc(depuisQuand(c.cree, Date.now()))}${duree ? " · " + esc(duree.trim()) : ""}</p></div></div>`;
   if (d.question) h += `<div class="card stack"><p class="genre">Sa question</p><p>${esc(d.question)}</p></div>`;
   h += `<button class="btn block hero-btn mt" data-a="coach-video" data-id="${esc(c.id)}">${ic("lecture")}Regarder la vidéo</button>
-    <p class="xs muted" style="margin:6px 4px 0">S'ouvre dans Google Drive (connecte-toi avec ton compte Google si besoin).</p>`;
+    <p class="xs muted" style="margin:6px 4px 0">S'ouvre dans Google Drive (connecte-toi avec ton compte Google si besoin).
+      ${d.cellule ? `Lien aussi dans sa feuille, à côté de l'exo (${esc(d.cellule.split("!").pop())}, « 🎥 Vidéo »).`
+        : d.sansFeuille ? `Pas de lien dans sa feuille (${esc(d.sansFeuille)}).` : ""}</p>`;
   return h + blocReponse(c, e);
 }
 

@@ -2438,7 +2438,9 @@ async function envoyerVideoChoisie() {
     await videoEnvoiSet(id, fichier);
     await envoiMettre({
       id: id, action: "videoEleve", resume: "Vidéo pour Félix · " + m.exo, cree: Date.now(), essais: 0, recu: 0,
-      donnees: { exo: m.exo, seance: m.seance || "", onglet: m.onglet || "", question: (m.question || "").trim(),
+      // ref + ligne : le Pilotage pose le lien « 🎥 Vidéo » à côté de l'exo dans la feuille.
+      donnees: { exo: m.exo, seance: m.seance || "", onglet: m.onglet || "", ref: m.ref || "", ligne: m.ligne || 0,
+                 question: (m.question || "").trim(),
                  taille: m.fichier.taille, mime: m.fichier.mime, duree: m.fichier.duree ? Math.round(m.fichier.duree) : null }
     });
   } catch (err) {
@@ -3226,11 +3228,11 @@ const actions = {
   "menu": (d) => { etat.menu = d.i; history.pushState({ vue: etat.vue, menu: true }, ""); rendre(); },
   "video-ouvrir": (d) => {
     const S = etat.seance, x = S && S.exos[d.i];
-    if (x) ouvrirFeuilleVideo({ exo: x.nom, seance: S.titre, onglet: S.onglet });
+    if (x) ouvrirFeuilleVideo({ exo: x.nom, seance: S.titre, onglet: S.onglet, ref: S.ref, ligne: x.ligne });
   },
   "video-ouvrir-apercu": () => {
     const t = trouverSeance(etat.apercu), x = t && t.seance.exos[etat.apercuExo];
-    if (x) ouvrirFeuilleVideo({ exo: x.nom, seance: t.seance.titre, onglet: t.semaine.onglet });
+    if (x) ouvrirFeuilleVideo({ exo: x.nom, seance: t.seance.titre, onglet: t.semaine.onglet, ref: t.seance.ref, ligne: x.ligne });
   },
   "video-camera": () => ouvrirTournage(),
   "tournage-go": () => demarrerTournage(),
