@@ -10,7 +10,12 @@
  * Erreur réseau → on s'arrête et on réessaiera plus tard ; refus du serveur
  * (séance introuvable…) → l'envoi est marqué « refusé » et attend l'élève.
  * Le serveur ignore un envoi déjà traité (même id) : renvoyer est sans risque.
+ *
+ * Vidéo pour Félix (action « videoEleve ») : envoyée par morceaux de 4 Mo
+ * (envoyerVideo_), après les autres envois pour ne pas les retarder. Le serveur
+ * dit à chaque fois ce que Drive a reçu ; une coupure reprend de là.
  */
+const VIDEO_MORCEAU = 4 * 1024 * 1024;     // multiple de 256 Ko, exigé par Drive
 let envoiEnCours = null;
 
 function envoyerFile() {
@@ -25,14 +30,22 @@ async function envoyerFile_() {
   const bilan = { envoyes: 0, rapports: [] };
   if (!config) return bilan;
 
-  for (const e of await envoisTous()) {
+  const file = await envoisTous();
+  const estVideo = (e) => e.action === "videoEleve";
+  for (const e of file.filter((x) => !estVideo(x)).concat(file.filter(estVideo))) {
     if (e.refuse) continue;
 
     if (config.demo) {
       // Démo : rien ne part, on garde l'envoi de séance pour l'afficher.
       if (!e.action) await kvSet("demoEnvoi", e.envoi);
+      if (estVideo(e)) { await videoEnvoiDel(e.id); bilan.videos = (bilan.videos || 0) + 1; }
       await envoiSupprimer(e.id);
       bilan.envoyes++;
+      continue;
+    }
+
+    if (estVideo(e)) {
+      if (!(await envoyerVideo_(config, e, bilan))) break;   // pas de réseau : la suite attendra
       continue;
     }
 
@@ -62,6 +75,67 @@ async function envoyerFile_() {
   }
   if (bilan.rapports.length) await kvSet("derniersRapports", bilan.rapports);
   return bilan;
+}
+
+/**
+ * Envoie une vidéo morceau par morceau. Renvoie false s'il faut s'arrêter là
+ * (pas de réseau, ou le même fichier part déjà depuis l'autre contexte : page
+ * ou service worker), true sinon (envoyée, ou refusée et marquée comme telle).
+ */
+async function envoyerVideo_(config, e, bilan) {
+  const blob = await videoEnvoiGet(e.id);
+  if (!blob) {
+    // Base vidée par le téléphone : l'envoi est revenu de la copie de secours, sans le fichier.
+    e.refuse = true;
+    e.erreur = "La vidéo n'est plus sur le téléphone : refilme-la.";
+    await envoiMettre(e);
+    return true;
+  }
+  let debut = e.recu || 0;     // le serveur corrige si Drive n'a pas exactement ça
+  for (let tours = 0; tours < 400; tours++) {
+    let rep;
+    try {
+      const morceau = blob.slice(debut, debut + VIDEO_MORCEAU);
+      rep = await posterJSON(config.url, {
+        action: "videoEleve", cle: config.cle, id: e.id, meta: e.donnees,
+        debut: debut, base64: await enBase64(morceau)
+      });
+    } catch (err) {
+      e.essais = (e.essais || 0) + 1;
+      e.erreur = "Pas de réseau (" + err.message + ")";
+      await envoiMettre(e);
+      return false;
+    }
+    if (!rep || !rep.ok) {
+      e.refuse = true;
+      e.erreur = (rep && rep.erreur) || "Réponse inattendue du serveur";
+      await envoiMettre(e);
+      return true;
+    }
+    if (rep.occupe) return false;
+    if (rep.fini) {
+      await videoEnvoiDel(e.id);
+      await envoiSupprimer(e.id);
+      bilan.envoyes++;
+      bilan.videos = (bilan.videos || 0) + 1;
+      if (typeof self.surProgresVideo === "function") self.surProgresVideo(e.id, null);
+      return true;
+    }
+    debut = Number(rep.recu) || 0;
+    e.recu = debut;
+    e.erreur = "";
+    await envoiMettre(e);
+    if (typeof self.surProgresVideo === "function") self.surProgresVideo(e.id, debut / blob.size);
+  }
+  return false;
+}
+
+/** Blob → base64, sans FileReader (absent du service worker de certains navigateurs). */
+async function enBase64(blob) {
+  const o = new Uint8Array(await blob.arrayBuffer());
+  let bin = "";
+  for (let i = 0; i < o.length; i += 0x8000) bin += String.fromCharCode.apply(null, o.subarray(i, i + 0x8000));
+  return btoa(bin);
 }
 
 /** POST en text/plain : pas de requête préalable CORS, qu'Apps Script refuse. */

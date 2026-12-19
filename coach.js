@@ -4,7 +4,7 @@
  * Même app, ouverte avec un lien coach « …/coaching-app/#coach=<code> » (menu
  * du Pilotage « Lien de l'app coach (QR code)… »). Trois onglets :
  *   Élèves     : un élève par ligne, statut de la semaine, une pastille par séance ;
- *   À traiter  : les cartes (alerte, séance finie, semaine à programmer, à relancer),
+ *   À traiter  : les cartes (alerte, vidéo d'un élève, séance finie, semaine à programmer, à relancer),
  *                chacune avec le bouton qui la règle (WhatsApp, ouvrir le classeur…) ;
  *   Réglages   : quelles cartes sonnent, règles, notifications de ce téléphone.
  * Les cartes sont faites par le Pilotage (passageCoach_, toutes les 5 min par le
@@ -19,9 +19,10 @@
 "use strict";
 
 /** Ordre des cartes : le plus urgent en haut. */
-const COACH_ORDRE = { alerte: 0, finie: 1, programmer: 2, relancer: 3 };
+const COACH_ORDRE = { alerte: 0, video: 1, finie: 2, programmer: 3, relancer: 4 };
 const COACH_TYPES = {
   alerte: { libelle: "Alerte", icone: "alerte", cls: "c-alerte" },
+  video: { libelle: "Vidéo à regarder", icone: "camera", cls: "c-video" },
   finie: { libelle: "Séance finie", icone: "check", cls: "c-finie" },
   programmer: { libelle: "Semaine à programmer", icone: "calendrier", cls: "c-programmer" },
   relancer: { libelle: "À relancer", icone: "horloge", cls: "c-relancer" }
@@ -166,6 +167,11 @@ function messageWhatsApp(carte, prenom) {
     return "Bravo " + p + " pour ta " + (seance(d.seance) || "séance") + " !" + (rpe ? rpe.replace(/,$/, ".") : "") + pointe +
       " Comment tu l'as sentie ?";
   }
+  if (carte.type === "video") {
+    // Félix complète avec sa correction : on ne pose que le début.
+    return "Salut " + p + ", j'ai regardé ta vidéo" + (d.exo ? " de " + d.exo : "") + " ! " +
+      (d.question ? "Pour ta question : " : "");
+  }
   if (carte.type === "alerte" && d.motif === "douleur") {
     const texte = String(d.commentaire || "").replace(/^📱\s*/, "").slice(0, 80);
     return "Salut " + p + ", j'ai vu ton commentaire sur " + (d.exo || "la séance") + (texte ? " (« " + texte + " »)" : "") +
@@ -278,6 +284,7 @@ function boutonsCarte(c) {
   const ok = `<button class="btn sm outline icone-seule" data-a="coach-traiter" data-id="${esc(c.id)}" aria-label="Marquer comme traité">${ic("check", "sm")}</button>`;
   const fiche = e && etat.vue !== "coachFiche" ? `<button class="btn sm outline" data-a="coach-eleve" data-id="${esc(e.id)}">Sa fiche</button>` : "";
   if (c.type === "finie") return `<button class="btn sm grow" data-a="coach-carte" data-id="${esc(c.id)}">Voir et féliciter</button>${ok}`;
+  if (c.type === "video") return `<button class="btn sm grow" data-a="coach-carte" data-id="${esc(c.id)}">${ic("lecture", "sm")}Regarder et répondre</button>${ok}`;
   // Sans numéro, le bouton principal devient « Sa fiche ».
   const ficheSeule = fiche.replace("btn sm outline", "btn sm grow");
   // Déjà sur sa fiche et sans numéro : rien d'autre que « traité ».
@@ -292,7 +299,7 @@ function boutonsCarte(c) {
 
 function carteCoach(c) {
   const t = COACH_TYPES[c.type] || { libelle: c.type, icone: "aide", cls: "" };
-  const quand = c.type === "finie" ? " · " + depuisQuand(c.cree, Date.now()) : "";
+  const quand = c.type === "finie" || c.type === "video" ? " · " + depuisQuand(c.cree, Date.now()) : "";
   return `<div class="card carte-coach ${t.cls}"><div class="row" style="align-items:flex-start">
       <div class="tile">${ic(t.icone)}</div>
       <div class="grow"><p class="genre">${esc(t.libelle)}${esc(quand)}</p><h3>${esc(c.titre)}</h3>
@@ -317,8 +324,8 @@ function vueCoachCarte() {
   const c = coachCartes().find((x) => x.id === etat.coachCarte);
   if (!c) return `<button class="back" data-a="retour">${ic("gauche", "sm")}À traiter</button>
     <div class="card vide-etat">Cette carte a déjà été traitée.</div>`;
+  if (c.type === "video") return vueCoachVideo(c);
   const d = c.detail || {}, e = coachEleve(d.classeur);
-  const msg = etat.coachMessage[c.id] ?? messageWhatsApp(c, prenomDe(c.eleve)) ?? "";
   let h = `<button class="back" data-a="retour">${ic("gauche", "sm")}À traiter</button>
     <div class="top"><div><h1>${esc(c.eleve)} · ${esc(d.seance || "")}</h1>
       <p class="sm muted">${esc(d.onglet || "")} · ${d.source === "app" ? "faite dans l'app" : "notée dans la feuille"}, ${esc(depuisQuand(c.cree, Date.now()))}</p></div></div>
@@ -330,12 +337,33 @@ function vueCoachCarte() {
       ${x.fait ? `<p class="xs muted">${esc(x.fait)}</p>` : ""}
       ${x.commentaire ? `<p class="xs accent-txt">${esc(String(x.commentaire).replace(/^📱\s*/, ""))}</p>` : ""}</div>
       ${x.rpe ? `<span class="badge ${classeRPE(x.rpe)}">RPE ${esc(fmtNum(x.rpe))}</span>` : `<span class="xs subtle">—</span>`}</div>`).join("") + `</div>`;
-  h += `<div class="card stack mt"><label class="genre" for="message-wa">Message proposé, modifiable</label>
+  return h + blocReponse(c, e);
+}
+
+/** Message à envoyer à l'élève, modifiable, + WhatsApp et « Traité » (détail d'une carte). */
+function blocReponse(c, e) {
+  const msg = etat.coachMessage[c.id] ?? messageWhatsApp(c, prenomDe(c.eleve)) ?? "";
+  return `<div class="card stack mt"><label class="genre" for="message-wa">Message proposé, modifiable</label>
     <textarea id="message-wa" data-in="coach-message" data-id="${esc(c.id)}" rows="4">${esc(msg)}</textarea>
     <div class="row">${e && e.tel ? `<button class="btn wa grow" data-a="coach-whatsapp" data-id="${esc(c.id)}">${ic("message", "sm")}Ouvrir dans WhatsApp</button>`
       : `<p class="xs muted grow">Pas de numéro pour ${esc(c.eleve)} : ajoute-le dans le Registre du Pilotage (colonne I, Téléphone).</p>`}
       <button class="btn outline" data-a="coach-traiter" data-id="${esc(c.id)}" data-retour="1">Traité</button></div></div>`;
-  return h;
+}
+
+/**
+ * Vidéo envoyée par un élève : elle s'ouvre dans Drive (dossier « Coaching Félix
+ * — Vidéos des élèves », partagé au staff), où Félix est connecté à son compte.
+ */
+function vueCoachVideo(c) {
+  const d = c.detail || {}, e = coachEleve(d.classeur);
+  const duree = d.duree ? (d.duree >= 60 ? Math.floor(d.duree / 60) + " min " + (d.duree % 60 ? d.duree % 60 + " s" : "") : d.duree + " s") : "";
+  let h = `<button class="back" data-a="retour">${ic("gauche", "sm")}À traiter</button>
+    <div class="top"><div><h1>${esc(c.eleve)} · ${esc(d.exo || "Vidéo")}</h1>
+      <p class="sm muted">${esc([d.seance, d.onglet].filter(Boolean).join(" · "))}${d.seance || d.onglet ? ", " : ""}envoyée ${esc(depuisQuand(c.cree, Date.now()))}${duree ? " · " + esc(duree.trim()) : ""}</p></div></div>`;
+  if (d.question) h += `<div class="card stack"><p class="genre">Sa question</p><p>${esc(d.question)}</p></div>`;
+  h += `<button class="btn block hero-btn mt" data-a="coach-video" data-id="${esc(c.id)}">${ic("lecture")}Regarder la vidéo</button>
+    <p class="xs muted" style="margin:6px 4px 0">S'ouvre dans Google Drive (connecte-toi avec ton compte Google si besoin).</p>`;
+  return h + blocReponse(c, e);
 }
 
 function vueCoachFiche() {
@@ -386,6 +414,7 @@ function vueCoachReglages() {
   const n = d.notif, r = d.regles;
   h += `<h2>Me notifier pour</h2><div class="liste">
     ${interrupteur("finie", n.finie, "Séances finies", "Dès qu'un élève termine, dans l'app ou sur la feuille")}
+    ${interrupteur("video", n.video !== false, "Vidéos des élèves", "Un élève t'envoie son geste à corriger")}
     ${interrupteur("alerte", n.alerte, "Alertes", "Charge en forte hausse, « douleur » en commentaire")}
     ${interrupteur("programmer", n.programmer, "Semaines à programmer", "Rien de prévu pour la semaine suivante")}
     ${interrupteur("relancer", n.relancer, "Élèves à relancer", "Aucune séance depuis plusieurs jours")}</div>
@@ -429,7 +458,7 @@ function vueCoachReglages() {
 function coachOuvrirCarte(id, remplacer) {
   const c = coachCartes().find((x) => x.id === id);
   if (!c) { toast("Cette carte a déjà été traitée."); return; }
-  if (c.type === "finie") { etat.coachCarte = id; remplacer ? allerA("coachCarte") : naviguer("coachCarte"); return; }
+  if (c.type === "finie" || c.type === "video") { etat.coachCarte = id; remplacer ? allerA("coachCarte") : naviguer("coachCarte"); return; }
   if (c.detail && c.detail.classeur && c.type === "alerte") { etat.coachEleve = c.detail.classeur; naviguer("coachFiche"); return; }
   allerA("coachTraiter");
 }
@@ -545,6 +574,10 @@ const ACTIONS_COACH = {
     if (!c || !e || !e.tel) return;
     const msg = etat.coachMessage[c.id] ?? messageWhatsApp(c, prenomDe(c.eleve));
     window.open(lienWhatsApp(e.tel, msg), "_blank", "noopener");
+  },
+  "coach-video": (d) => {
+    const c = coachCartes().find((x) => x.id === d.id);
+    if (c && c.detail && c.detail.lien) window.open(c.detail.lien, "_blank", "noopener");
   },
   "coach-classeur": (d) => { const e = coachEleve(d.id); if (e && e.url) window.open(e.url, "_blank", "noopener"); },
   "coach-notifs": () => activerNotifications(),

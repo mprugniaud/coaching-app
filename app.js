@@ -30,6 +30,9 @@ const PROGRAMME_FRAIS = 5 * 60 * 1000;
  */
 const SERVEUR = "https://script.google.com/macros/s/AKfycbwg5uKntHvtEeS2QgknmmYuJYXUd-QTS1AbYm4quPArtNXDUciCh1yrUacNu-QzUO41JQ/exec";
 
+/** Vidéo pour Félix : au-delà, refusée avant l'envoi (même limite côté Pilotage). */
+const VIDEO_MAX_OCTETS = 200 * 1024 * 1024;
+
 /** Version de la séance en cours sauvegardée : une ancienne est abandonnée. */
 const VERSION_SEANCE = 2;
 const CHRONO_PREPA = 3;     // s avant le premier effort
@@ -91,6 +94,8 @@ const ICONES = {
   envoi: '<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>',
   charge: '<line x1="18" x2="18" y1="20" y2="10"/><line x1="12" x2="12" y1="20" y2="4"/><line x1="6" x2="6" y1="20" y2="14"/>',
   crayon: '<path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>',
+  camera: '<path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/>',
+  galerie: '<rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>',
   aide: '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>'
 };
 /** Logo FLX Training (même dessin que app/icon.svg : direction « Couloirs »), en ligne pour marcher hors réseau. */
@@ -498,7 +503,7 @@ document.addEventListener("visibilitychange", () => {
 
 // Bouton retour d'Android : revenir d'un écran plutôt que fermer l'app.
 window.addEventListener("popstate", (e) => {
-  if (etat.menu !== null) { etat.menu = null; rendre(); return; }
+  if (etat.menu !== null) { if (etat.menu.video) oublierVideoChoisie(); etat.menu = null; rendre(); return; }
   const vue = (e.state && e.state.vue) || "accueil";
   if (etat.vue === "seance" && vue !== "recap" && vue !== "seance") sortirSeance();
   etat.vue = vue === "seance" && !etat.seance ? "accueil" : vue;
@@ -543,9 +548,15 @@ async function synchroniser() {
 
   if (bilan && bilan.envoyes) {
     const ignores = [].concat(...bilan.rapports.map((r) => r.rapport.ignores || []));
-    const seances = bilan.envoyes - (bilan.corrections || 0);
-    toast("✓ " + (seances ? seances + (seances > 1 ? " séances écrites" : " séance écrite") : "RPE corrigé") +
-          " dans ta feuille" + (ignores.length ? " — non retrouvés : " + ignores.join(", ") : ""), 5000);
+    const videos = bilan.videos || 0;
+    const seances = bilan.envoyes - (bilan.corrections || 0) - videos;
+    const morceaux = [];
+    if (seances || bilan.corrections) {
+      morceaux.push((seances ? seances + (seances > 1 ? " séances écrites" : " séance écrite") : "RPE corrigé") +
+                    " dans ta feuille" + (ignores.length ? " — non retrouvés : " + ignores.join(", ") : ""));
+    }
+    if (videos) morceaux.push(videos > 1 ? videos + " vidéos envoyées à Félix" : "vidéo envoyée à Félix");
+    toast("✓ " + morceaux.join(" · "), 5000);
   }
   if (etat.envois.some((e) => !e.refuse)) syncArrierePlan();
   // Charge relue AVANT de redessiner : sinon la séance quitte « À envoyer »
@@ -1737,6 +1748,29 @@ function alertesEnvois() {
       <button class="btn sm danger" data-a="supprimer-envoi" data-id="${esc(e.id)}">Supprimer</button></div></div>`).join("");
 }
 
+/**
+ * Vidéos pour Félix pas encore parties : où en est l'envoi. Le pourcentage est
+ * mis à jour sans redessiner l'écran (surProgresVideo, appelée par sync.js).
+ */
+function envoisVideo() {
+  return etat.envois.filter((e) => e.action === "videoEleve" && !e.refuse).map((e) => {
+    const part = e.donnees && e.donnees.taille ? (e.recu || 0) / e.donnees.taille : 0;
+    return `<div class="card row" style="margin-bottom:12px"><div class="tile">${ic("camera")}</div>
+      <div class="grow"><h3>Vidéo pour Félix</h3><p class="xs muted">${esc((e.donnees && e.donnees.exo) || "")} ·
+        <span id="prog-${esc(e.id)}">${texteProgresVideo(part)}</span></p></div></div>`;
+  }).join("");
+}
+
+function texteProgresVideo(part) {
+  if (!etat.enLigne) return "part dès qu'il y a du réseau";
+  return part > 0 ? "envoi… " + Math.min(99, Math.round(part * 100)) + " %" : "en attente d'envoi";
+}
+
+self.surProgresVideo = (id, part) => {
+  const el = document.getElementById("prog-" + id);
+  if (el && part !== null) el.textContent = texteProgresVideo(part);
+};
+
 function vueAccueil() {
   const p = etat.prog;
   const prenom = p && p.nom ? String(p.nom).split(" ")[0] : "";
@@ -1746,7 +1780,7 @@ function vueAccueil() {
       <h1>${prenom ? "Salut " + esc(prenom) : "Bienvenue"}</h1></div>
     <div class="row">${statut()}<button class="btn icon" data-a="reglages" aria-label="Réglages">${ic("reglages")}</button></div></div>`;
   if (etat.config.demo) h += `<p class="sm muted" style="margin:-8px 0 14px">Mode démo : rien n'est envoyé à ta feuille.</p>`;
-  h += alertesEnvois();
+  h += alertesEnvois() + envoisVideo();
   if (etat.installer) {
     h += `<div class="card stack" style="margin-bottom:12px"><div class="row"><div class="tile">${LOGO_SVG}</div>
       <div class="grow"><h3>Installe FLX Training</h3><p class="xs muted">Une icône sur ton écran d'accueil, en plein écran, même sans réseau.</p></div></div>
@@ -2021,7 +2055,8 @@ function vueApercuExo() {
       <div class="exo-titre"><h2>${esc(x.nom)}</h2></div>
       <div class="chips">${chipsExo(x)}</div>
       ${x.consigne ? `<p class="consigne">${esc(x.consigne)}</p>` : ""}
-      ${historiqueExo(x, t.semaine.onglet)}</div>
+      ${historiqueExo(x, t.semaine.onglet)}
+      <button class="btn outline block mt" data-a="video-ouvrir-apercu">${ic("camera", "sm")}Envoyer une vidéo à Félix</button></div>
     <div class="pied">
       <button class="btn outline" data-a="apercu-exo-pas" data-v="-1" ${i ? "" : "disabled"}>${ic("gauche")}Précédent</button>
       <button class="btn outline" data-a="apercu-exo-pas" data-v="1" ${i < s.exos.length - 1 ? "" : "disabled"}>Suivant${ic("droite")}</button>
@@ -2189,6 +2224,109 @@ function feuilleRPE(m) {
 }
 
 /**
+ * Vidéo d'un exo pour Félix (2026-12-19) : filmer (appareil photo) ou choisir
+ * une vidéo déjà faite, la revoir, poser une question, envoyer. Elle part par la
+ * file d'envois (hors réseau compris), par morceaux (sync.js) ; Félix reçoit une
+ * carte « vidéo » dans son app. m : {exo, seance, onglet, fichier?, question}.
+ * Le fichier lui-même est dans etat.videoFichier (File), son aperçu dans etat.videoUrl.
+ */
+function feuilleVideo(m) {
+  const f = m.fichier;
+  let corps;
+  if (!f) {
+    corps = `<p class="sm muted" style="padding:0 12px 8px">Pose le téléphone à 2-3 m, tout le corps dans le cadre, de profil ou de face selon ce que tu veux montrer. 1 minute suffit.</p>
+      <label class="btn block hero-btn" style="margin:0 12px 8px;width:calc(100% - 24px)">${ic("camera")}Filmer maintenant
+        <input type="file" accept="video/*" capture="environment" data-in="video-fichier" hidden></label>
+      <label class="btn outline block" style="margin:0 12px 8px;width:calc(100% - 24px)">${ic("galerie")}Choisir une vidéo déjà faite
+        <input type="file" accept="video/*" data-in="video-fichier" hidden></label>`;
+  } else {
+    const mo = f.taille / 1048576;
+    corps = `${etat.videoUrl ? `<video class="apercu-video" src="${esc(etat.videoUrl)}" controls playsinline muted preload="metadata"></video>` : ""}
+      <p class="xs muted" style="padding:6px 12px">${f.duree ? esc(mmss(Math.round(f.duree))) + " · " : ""}${esc(mo < 10 ? fmtNum(Math.round(mo * 10) / 10) : Math.round(mo))} Mo${f.duree > 90 ? " · un peu longue : l'envoi prendra du temps" : ""}</p>
+      <div style="padding:0 12px 8px"><label class="genre" for="video-question">Ta question pour Félix (facultatif)</label>
+        <textarea id="video-question" class="champ" rows="2" data-in="video-question" placeholder="Ex. : mon dos s'arrondit en bas ?">${esc(m.question || "")}</textarea></div>
+      <button class="btn block hero-btn" style="margin:0 12px 4px;width:calc(100% - 24px)" data-a="video-envoyer">${ic("envoi")}Envoyer à Félix</button>
+      <p class="xs muted" style="padding:2px 12px 6px">${etat.enLigne ? "Elle part tout de suite, même si tu continues ta séance." : "Pas de réseau : elle partira toute seule au retour du réseau."}</p>
+      <button data-a="video-autre">${ic("rafraichir")}Choisir une autre vidéo</button>`;
+  }
+  return `<div class="voile" data-a="menu-fermer"><div class="feuille" data-a="rien">
+    <div class="poignee"></div><div class="titre">Vidéo pour Félix<br><span class="xs muted">${esc(m.exo)}</span></div>
+    ${corps}
+    <button data-a="menu-fermer">${ic("x")}Annuler</button></div></div>`;
+}
+
+/** Ouvre la feuille « vidéo » (remplace le menu de l'exo s'il est ouvert). */
+function ouvrirFeuilleVideo(meta) {
+  oublierVideoChoisie();
+  const deja = etat.menu !== null;
+  etat.menu = { video: Object.assign({ fichier: null, question: "" }, meta) };
+  if (!deja) history.pushState({ vue: etat.vue, menu: true }, "");
+  rendre();
+}
+
+function oublierVideoChoisie() {
+  if (etat.videoUrl) URL.revokeObjectURL(etat.videoUrl);
+  etat.videoUrl = null;
+  etat.videoFichier = null;
+}
+
+/** Durée d'une vidéo choisie (s), ou null si le navigateur ne la lit pas vite. */
+function dureeVideo(url) {
+  return new Promise((ok) => {
+    const v = document.createElement("video");
+    const fin = (d) => { v.removeAttribute("src"); v.load(); ok(d); };
+    const minuteur = setTimeout(() => fin(null), 4000);
+    v.preload = "metadata";
+    v.muted = true;
+    v.onloadedmetadata = () => { clearTimeout(minuteur); fin(isFinite(v.duration) ? v.duration : null); };
+    v.onerror = () => { clearTimeout(minuteur); fin(null); };
+    v.src = url;
+  });
+}
+
+async function videoChoisie(fichier) {
+  const m = etat.menu && etat.menu.video;
+  if (!m || !fichier) return;
+  if (fichier.size > VIDEO_MAX_OCTETS) {
+    toast("Vidéo trop lourde (" + Math.round(fichier.size / 1048576) + " Mo, 200 au plus) : filme plus court.", 6000);
+    return;
+  }
+  oublierVideoChoisie();
+  etat.videoFichier = fichier;
+  etat.videoUrl = URL.createObjectURL(fichier);
+  const duree = await dureeVideo(etat.videoUrl);
+  if (etat.menu !== null && etat.menu.video === m) {
+    m.fichier = { taille: fichier.size, mime: fichier.type || "video/mp4", duree: duree };
+    rendre();
+  }
+}
+
+async function envoyerVideoChoisie() {
+  const m = etat.menu && etat.menu.video;
+  const fichier = etat.videoFichier;
+  if (!m || !m.fichier || !fichier) return;
+  const id = uuid();
+  try {
+    await videoEnvoiSet(id, fichier);
+    await envoiMettre({
+      id: id, action: "videoEleve", resume: "Vidéo pour Félix · " + m.exo, cree: Date.now(), essais: 0, recu: 0,
+      donnees: { exo: m.exo, seance: m.seance || "", onglet: m.onglet || "", question: (m.question || "").trim(),
+                 taille: m.fichier.taille, mime: m.fichier.mime, duree: m.fichier.duree ? Math.round(m.fichier.duree) : null }
+    });
+  } catch (err) {
+    await videoEnvoiDel(id).catch(() => {});
+    toast("Vidéo pas enregistrée sur le téléphone (" + err.message + "). Libère de la place et réessaie.", 6000);
+    return;
+  }
+  oublierVideoChoisie();
+  fermerMenuOuRendre();
+  toast(etat.config.demo ? "Démo : la vidéo n'est pas envoyée." : etat.enLigne ? "Vidéo en route vers Félix." : "Vidéo prête : elle part au retour du réseau.", 4000);
+  await rafraichirLocaux();
+  rendreStatut();
+  synchroniser();
+}
+
+/**
  * Toute la séance d'un coup d'œil (retour d'Hippo, 2026-12-08 : voir les
  * prochains exos sans quitter l'écran). Faits cochés et grisés, exo en cours
  * surligné, les autres avec leurs paramètres. Toucher un exo y va.
@@ -2211,6 +2349,7 @@ function feuilleProgramme() {
 
 function vueMenu() {
   if (etat.menu && etat.menu.rpe) return feuilleRPE(etat.menu);
+  if (etat.menu && etat.menu.video) return feuilleVideo(etat.menu.video);
   if (etat.menu === "programme") return feuilleProgramme();
   if (etat.menu === "seance") {
     return `<div class="voile" data-a="menu-fermer"><div class="feuille" data-a="rien">
@@ -2228,6 +2367,7 @@ function vueMenu() {
     <button data-a="serie-plus" data-i="${etat.menu}">${ic("plus")}Ajouter une série</button>
     ${!x.saute && !x.avecPoids && x.poidsPrevu === null ? `<button data-a="noter-poids" data-i="${etat.menu}">${ic("plus")}Noter un poids</button>` : ""}
     ${x.lien && etat.enLigne ? `<button data-a="youtube" data-i="${etat.menu}">${ic("lien")}Voir sur YouTube</button>` : ""}
+    <button data-a="video-ouvrir" data-i="${etat.menu}">${ic("camera")}<span>Filmer pour Félix<br><span class="xs muted">Il regarde ton geste et te corrige</span></span></button>
     ${x.saute ? `<button data-a="reprendre-exo" data-i="${etat.menu}">${ic("droite")}Finalement je le fais</button>`
               : `<button class="danger" data-a="sauter" data-i="${etat.menu}">${ic("sauter")}Sauter l'exercice</button>`}
     <button data-a="menu-fermer">${ic("x")}Annuler</button></div></div>`;
@@ -2872,7 +3012,9 @@ const actions = {
     synchroniser();
   },
   "supprimer-envoi": async (d) => {
-    if (!confirm("Supprimer cet envoi ? La séance ne sera pas écrite dans ta feuille.")) return;
+    const video = etat.envois.some((e) => e.id === d.id && e.action === "videoEleve");
+    if (!confirm(video ? "Supprimer cette vidéo ? Félix ne la recevra pas." : "Supprimer cet envoi ? La séance ne sera pas écrite dans ta feuille.")) return;
+    if (video) await videoEnvoiDel(d.id);
     await envoiSupprimer(d.id);
     await rafraichirLocaux();
     rendre();
@@ -2954,6 +3096,16 @@ const actions = {
     sauver(); fermerMenuOuRendre();
   },
   "menu": (d) => { etat.menu = d.i; history.pushState({ vue: etat.vue, menu: true }, ""); rendre(); },
+  "video-ouvrir": (d) => {
+    const S = etat.seance, x = S && S.exos[d.i];
+    if (x) ouvrirFeuilleVideo({ exo: x.nom, seance: S.titre, onglet: S.onglet });
+  },
+  "video-ouvrir-apercu": () => {
+    const t = trouverSeance(etat.apercu), x = t && t.seance.exos[etat.apercuExo];
+    if (x) ouvrirFeuilleVideo({ exo: x.nom, seance: t.seance.titre, onglet: t.semaine.onglet });
+  },
+  "video-autre": () => { oublierVideoChoisie(); etat.menu.video.fichier = null; rendre(); },
+  "video-envoyer": () => envoyerVideoChoisie(),
   "menu-fermer": () => { if (etat.menu !== null) history.back(); },
   "youtube": (d) => { window.open(etat.seance.exos[d.i].lien, "_blank", "noopener"); },
   "sauter": (d) => {
@@ -3098,6 +3250,7 @@ document.addEventListener("click", (ev) => {
 document.addEventListener("input", (ev) => {
   const el = ev.target;
   if (el.dataset.in === "form-comm" && etat.form) { etat.form.commentaire = el.value; return; }
+  if (el.dataset.in === "video-question" && etat.menu && etat.menu.video) { etat.menu.video.question = el.value; return; }
   if (el.dataset.in === "comm" && etat.seance) {
     etat.seance.exos[Number(el.dataset.i)].commentaire = el.value;
     sauver();
@@ -3105,6 +3258,7 @@ document.addEventListener("input", (ev) => {
 });
 document.addEventListener("change", (ev) => {
   const el = ev.target;
+  if (el.dataset.in === "video-fichier") { videoChoisie(el.files && el.files[0]); return; }
   if (el.dataset.in === "form-date" && etat.form) { etat.form.date = el.value; return; }
   if (el.dataset.in === "prog-date" && etat.progEdit) { etat.progEdit.date = el.value; return; }
   if ((el.dataset.in === "form-duree" || el.dataset.in === "prog-duree")) {

@@ -271,6 +271,9 @@ textarea:focus, input.champ:focus { border-color: var(--fg-subtle); box-shadow: 
 .feuille button.danger { color: var(--danger); }
 .feuille button .xs { font-weight: 400; }
 .feuille .rpe { padding: 0 12px 8px; }
+.feuille label.btn { display: flex; justify-content: center; gap: 8px; cursor: pointer; }
+.feuille button.btn.hero-btn { justify-content: center; width: auto; padding: 0 16px; background: var(--accent); color: var(--accent-fg); border: 1px solid var(--accent); font-weight: 500; }
+.apercu-video { display: block; width: calc(100% - 24px); max-height: 40vh; margin: 0 12px; border-radius: 12px; background: #000; }
 /* Liste des exos de la séance (v1.14.0) */
 /* Frise des exos : un segment par exo (fait / en cours / à venir), touchable → liste */
 .frise { display: flex; align-items: center; gap: 8px; width: 100%; margin: 12px 0 2px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); color: var(--fg-muted); font: inherit; cursor: pointer; }
@@ -411,6 +414,8 @@ h1.row .btn.icon { width: 32px; height: 32px; color: var(--fg-muted); }
 .carte-coach.c-programmer { border-left-color: var(--accent); }
 .carte-coach.c-programmer .tile { color: var(--accent); }
 .carte-coach.c-relancer { border-left-color: var(--fg-subtle); }
+.carte-coach.c-video { border-left-color: var(--accent); }
+.carte-coach.c-video .tile { background: var(--accent); color: var(--accent-fg, #fff); }
 .carte-coach h3 { margin: 2px 0 4px; }
 .genre { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--fg-subtle); display: block; }
 .actions-carte { margin-top: 12px; gap: 8px; flex-wrap: wrap; }

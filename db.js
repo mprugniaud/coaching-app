@@ -4,6 +4,8 @@
  *   videos  : yt → {yt, blob, taille, date}
  *   envois  : id → {id, envoi, resume, cree, essais, erreur, refuse}
  *             la file des séances à écrire dans la feuille
+ *             (vidéo pour Félix : action « videoEleve », le fichier lui-même est
+ *             dans kv « videoenvoi-<id> », hors des copies de secours : trop lourd)
  * Rien ici ne dépend de la page : importé tel quel par sw.js.
  *
  * Copie de secours : Android a déjà vidé cette base (écran de configuration à la
@@ -139,6 +141,11 @@ const videoSet = (v) => idb("videos", "readwrite", (s) => s.put(v));
 const videoCles = () => idb("videos", "readonly", (s) => s.getAllKeys());
 const videoSupprimer = (yt) => idb("videos", "readwrite", (s) => s.delete(yt));
 const videosVider = () => idb("videos", "readwrite", (s) => s.clear());
+
+// Vidéo filmée pour Félix, en attente d'envoi (Blob). Pas de copie de secours.
+const videoEnvoiGet = (id) => idb("kv", "readonly", (s) => s.get("videoenvoi-" + id));
+const videoEnvoiSet = (id, blob) => idb("kv", "readwrite", (s) => s.put(blob, "videoenvoi-" + id));
+const videoEnvoiDel = (id) => idb("kv", "readwrite", (s) => s.delete("videoenvoi-" + id));
 
 const envoisTous = () => idb("envois", "readonly", (s) => s.getAll())
   .then((l) => l.sort((a, b) => a.cree - b.cree));
