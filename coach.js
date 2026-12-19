@@ -180,6 +180,12 @@ function messageWhatsApp(carte, prenom) {
     return "Salut " + p + ", j'ai vu ton commentaire sur " + (d.exo || "la séance") + (texte ? " (« " + texte + " »)" : "") +
       ". Ça va ? Dis-moi où tu as mal exactement, on adapte la suite.";
   }
+  if (carte.type === "alerte" && d.motif === "muscles") {
+    const noms = (d.muscles || []).map((m) => String((typeof NOMS_MUSCLES !== "undefined" && NOMS_MUSCLES[m.muscle]) || m.muscle).toLowerCase());
+    const liste = noms.length > 1 ? noms.slice(0, -1).join(", ") + " et " + noms[noms.length - 1] : noms[0] || "certains muscles";
+    return "Salut " + p + ", avant ta " + (seance(d.seance) || "prochaine séance") + " : tes " + liste +
+      " ont encore pas mal travaillé ces derniers jours. Comment tu les sens ? Si c'est lourd, on allège ou on décale.";
+  }
   if (carte.type === "alerte") {
     return "Salut " + p + ", ta charge a bien monté la semaine dernière. Comment tu te sens ? Si tu es fatigué(e), on allège la prochaine séance.";
   }
@@ -391,6 +397,7 @@ function vueCoachFiche() {
     <div class="top"><div><h1>${esc(e.nom)}</h1>
       <p class="sm muted">${esc(e.onglet || "")}${e.onglet ? " · " : ""}<span class="${COACH_STATUTS[e.statut] || ""}">${esc(e.statut || "")}</span>${e.total ? ", " + e.faites + " séance" + (e.faites > 1 ? "s" : "") + " sur " + e.total : ""}</p></div></div>`;
   h += cartes.map(carteCoach).join("");
+  h += blocMuscles(e);   // muscles.js
   if (e.charges && e.charges.length) {
     const ici = new Date();
     const semaines = e.charges.map((v, i) => {
@@ -631,7 +638,8 @@ function appareil() {
 const ACTIONS_COACH = {
   "coach-onglet": (d) => allerA(d.vue),
   "coach-actualiser": () => { coachCharger(); rendre(); },
-  "coach-eleve": (d) => { etat.coachEleve = d.id; naviguer("coachFiche"); },
+  "coach-eleve": (d) => { etat.coachEleve = d.id; etat.musclesHeures = 0; etat.muscleSel = 0; naviguer("coachFiche"); },
+  "muscle": (d) => { etat.muscleSel = Number(d.g); majMuscles(); },
   "coach-carte": (d) => coachOuvrirCarte(d.id, false),
   "coach-traiter": (d) => {
     if (d.retour) history.back();

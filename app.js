@@ -1692,6 +1692,7 @@ function rendre() {
   const avecMarque = !["config", "seance"].includes(etat.vue);
   $app.innerHTML = (avecMarque ? marque() : "") + (vues[etat.vue] || vueAccueil)() +
     (etat.menu !== null ? vueMenu() : "");
+  if (etat.vue === "coachFiche") brancherCorps();   // corps 3D de la fatigue musculaire (muscles.js)
   if (etat.vue === "seance") {
     // En pause : ni vidéo derrière l'écran de pause, ni écran gardé allumé.
     const enPause = !!(etat.seance && etat.seance.pauseDebut);

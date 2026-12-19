@@ -1,0 +1,13 @@
+Images du corps (face_*.jpg, dos_*.jpg, *_ids.png)
+
+Rendus 3D faits avec Blender à partir du modèle « Z-Anatomy » (version obtenue le
+19/12/2026), lui-même dérivé de « BodyParts3D » (The Database Center for Life
+Science, CC BY 4.0). Z-Anatomy : https://github.com/LluisV/Z-Anatomy, CC BY-SA 4.0.
+
+Modifications : sélection des muscles et des os, tête remplacée par une forme lisse,
+éclairage et teintes (gris, cuivre, orange), carte des groupes musculaires (*_ids.png).
+
+Ces images sont diffusées sous la licence Creative Commons Attribution - Partage
+dans les mêmes conditions 4.0 International (CC BY-SA 4.0) :
+https://creativecommons.org/licenses/by-sa/4.0/deed.fr
+Elles sont fournies sans garantie. Ni Z-Anatomy ni BodyParts3D n'approuvent cet usage.

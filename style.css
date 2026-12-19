@@ -444,3 +444,24 @@ select.champ.court { width: auto; padding: 6px 8px; }
 .declencheur { width: 76px; height: 76px; border-radius: 50%; border: 4px solid #fff; background: transparent; padding: 0; display: grid; place-items: center; cursor: pointer; }
 .declencheur span { width: 60px; height: 60px; border-radius: 50%; background: #e5342a; transition: all .15s; }
 .declencheur.stop span { width: 30px; height: 30px; border-radius: 6px; }
+
+/* Fatigue musculaire (app de Félix, muscles.js) : bloc sombre comme les rendus 3D, quel que soit le thème. */
+.card.muscles { background: #0d0f13; color: #f4efe7; border-color: #0d0f13; display: flex; flex-direction: column; gap: 8px; }
+.card.muscles h3 { color: #f4efe7; margin: 0; }
+.card.muscles .xs, .card.muscles label { color: #c9ccd3; }
+.corps { position: relative; display: flex; justify-content: center; margin: 0 -14px; }
+.corps canvas { width: 50%; max-width: 195px; aspect-ratio: 1 / 2; display: block; cursor: pointer; background: #0d0f13; }
+.corps-etiq { position: absolute; font-size: 11px; font-weight: 800; letter-spacing: .08em; text-shadow: 0 1px 3px #000; pointer-events: none; }
+.corps-charge { position: absolute; left: 0; right: 0; top: 45%; text-align: center; font-size: 13px; color: #9aa0ab; }
+#muscles-heures { width: 100%; accent-color: #f07a26; min-height: 32px; }
+.muscles-legende { gap: 16px; justify-content: center; }
+.muscles-legende i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.muscle-detail { background: #17213a; color: #f4efe7; border-radius: var(--radius); padding: 14px; margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+.muscle-detail .muted { color: #c9cede; }
+.muscle-detail .accent-txt { color: #f0a060; }
+.muscle-apport { border-top: 1px solid #2c3754; padding-top: 7px; display: flex; flex-direction: column; gap: 2px; }
+.muscles-titre { margin: 14px 2px 6px; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; }
+.muscle-ligne { width: 100%; background: none; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; min-height: 48px; }
+.muscle-ligne.on { box-shadow: inset 3px 0 0 var(--accent); }
+.muscle-pastille { width: 12px; height: 12px; border-radius: 3px; flex: none; }
+.muscle-pret { width: 92px; text-align: right; flex: none; }

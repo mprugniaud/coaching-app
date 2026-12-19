@@ -1,0 +1,337 @@
+/*
+ * Fatigue musculaire d'un élève, dans l'app de Félix (fiche élève, 2026-12-19).
+ *
+ * Le Pilotage envoie, par élève, `muscles` = séances faites des 14 derniers jours
+ * avec les muscles de chaque exo (colonne « Muscles » du glossaire), voir
+ * musclesPourApp_ dans src/pilotage/Code.gs. Le calcul est fait ICI, à l'heure du
+ * téléphone : la fatigue baisse toute seule avec le temps, même sans réseau, et
+ * le curseur « Voir dans » montre la suite. Même calcul que fatigueMuscles_ du
+ * Pilotage (carte « séance sur des muscles encore fatigués ») : garder les deux
+ * alignés, tests/test_coach.js les compare.
+ *
+ * Modèle (inspiré d'openGym, réglé d'après les études de récupération) :
+ *   séries dures = séries × poids de l'effort (RPE ≤ 4 → 0,3 ; 7 à 9 → 1 ; 10 → 1,3) ;
+ *   muscle principal 100 %, secondaire 50 % ; sport : une série par 15 min ;
+ *   par séance et par muscle : min(séries, 12) / 8 ; chaque séance s'efface avec
+ *   une demi-vie de 24 h (bras, épaules, gainage), 30 h (pectoraux, dos, trapèzes)
+ *   ou 36 h (jambes, lombaires), × 1,5 pour un exo nouveau ;
+ *   score = 1 − e^(−somme) ; prêt < 0,25 ≤ récupère ≤ 0,5 < fatigué.
+ *
+ * Le corps : rendus 3D (Blender, modèle Z-Anatomy d'après BodyParts3D, CC BY-SA 4.0,
+ * voir corps/LICENCE.txt), trois teintes par vue (gris, cuivre, orange) + une
+ * carte des muscles (rouge = n° de groupe × 12). Le canvas compose l'image de
+ * l'élève pixel par pixel : rien n'est demandé à un serveur.
+ */
+
+const MUSCLES = ["traps", "epaules", "pectoraux", "dos", "biceps", "triceps", "avantbras", "abdos", "obliques",
+  "lombaires", "fessiers", "quadriceps", "ischios", "adducteurs", "mollets", "tibias"];
+const NOMS_MUSCLES = { traps: "Trapèzes", epaules: "Épaules", pectoraux: "Pectoraux", dos: "Dos", biceps: "Biceps",
+  triceps: "Triceps", avantbras: "Avant-bras", abdos: "Abdos", obliques: "Obliques", lombaires: "Lombaires",
+  fessiers: "Fessiers", quadriceps: "Quadriceps", ischios: "Ischios", adducteurs: "Adducteurs", mollets: "Mollets", tibias: "Tibias" };
+const DEMI_VIE_MUSCLES = { biceps: 24, triceps: 24, avantbras: 24, epaules: 24, abdos: 24, obliques: 24,
+  pectoraux: 30, dos: 30, traps: 30,
+  fessiers: 36, quadriceps: 36, ischios: 36, adducteurs: 36, mollets: 36, tibias: 36, lombaires: 36 };
+const FATIGUE = { secondaire: 0.5, echec: 1.3, nouveau: 1.5, plafond: 12, parUnite: 8, minutesParSerie: 15, pret: 0.25, fatigue: 0.5 };
+const ETATS_MUSCLE = ["Prêt", "Récupère", "Fatigué"];
+const JOURS_COURTS = ["dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."];
+
+function poidsEffort(rpe) {
+  const r = Number(rpe) || 0;
+  return r >= 10 ? FATIGUE.echec : r >= 7 ? 1 : r <= 4 ? 0.3 : 0.3 + 0.7 * (r - 4) / 3;
+}
+const virgule = (x, n) => x.toFixed(n).replace(".", ",");
+const groupesDe = (txt) => String(txt || "").split(".").filter(String).map((n) => MUSCLES[Number(n) - 1]).filter(Boolean);
+
+function jourMuscle(t) {
+  const d = new Date(t);
+  return JOURS_COURTS[d.getDay()] + " " + String(d.getDate()).padStart(2, "0") + "/" + String(d.getMonth() + 1).padStart(2, "0");
+}
+function quandMuscle(t) { const d = new Date(t); return jourMuscle(t) + ", " + d.getHours() + " h"; }
+function dureeCourte(h) {
+  if (h < 1) return "moins d'1 h";
+  let j = Math.floor(h / 24), r = Math.round(h - j * 24);
+  if (r === 24) { j++; r = 0; }
+  return [j ? j + " j" : "", r ? r + " h" : ""].filter(Boolean).join(" ");
+}
+
+/**
+ * Fatigue de chaque muscle au temps t (ms).
+ * @param {{s: Array, sp: Array}} m  données du Pilotage (musclesPourApp_)
+ * @return {Object<string, {somme, score, etat, pretDans (h), apports: Array<{jour, lignes, bilan}>}>}
+ */
+function fatigueMuscles(m, t) {
+  const res = {};
+  MUSCLES.forEach((g) => { res[g] = { somme: 0, apports: [], termes: [] }; });
+  const ajouter = (quand, titre, parMuscle, lignes, nouveaux) => {
+    if (quand > t) return;
+    Object.keys(parMuscle).forEach((g) => {
+      const T = DEMI_VIE_MUSCLES[g] * (nouveaux[g] ? FATIGUE.nouveau : 1);
+      const u = Math.min(parMuscle[g], FATIGUE.plafond) / FATIGUE.parUnite;
+      const age = (t - quand) / 3600000, reste = Math.pow(0.5, age / T);
+      res[g].somme += u * reste;
+      res[g].termes.push({ t: quand, u, T });
+      res[g].apports.push({ jour: jourMuscle(quand) + " · " + titre, lignes: lignes[g] || [],
+        bilan: virgule(parMuscle[g], 1) + " séries dures = " + virgule(u, 2) + " u · il en reste " + Math.round(reste * 100) +
+               " % (" + Math.round(age) + " h, demi-vie " + Math.round(T) + " h" + (nouveaux[g] ? ", exo nouveau" : "") + ") = " + virgule(u * reste, 2) });
+    });
+  };
+  (m.s || []).forEach((x) => {
+    const parMuscle = {}, lignes = {}, nouveaux = {};
+    x[3].forEach((e) => {
+      const dures = e[1] * poidsEffort(e[2]);
+      [[e[3], 1], [e[4], FATIGUE.secondaire]].forEach(([liste, part]) => {
+        groupesDe(liste).forEach((g) => {
+          const v = dures * part, notes = [];
+          parMuscle[g] = (parMuscle[g] || 0) + v;
+          if (e[2] >= 10) notes.push("échec × " + virgule(FATIGUE.echec, 1));
+          if (part < 1) notes.push("secondaire " + Math.round(part * 100) + " %");
+          if (e[5]) { nouveaux[g] = true; notes.push("exo nouveau"); }
+          (lignes[g] = lignes[g] || []).push(e[0] + " · " + e[1] + " série" + (e[1] > 1 ? "s" : "") + " · RPE " + fmtNum(e[2]) +
+            " → " + virgule(v, 1) + (notes.length ? " (" + notes.join(", ") + ")" : ""));
+        });
+      });
+    });
+    ajouter(x[0], x[1], parMuscle, lignes, nouveaux);
+  });
+  (m.sp || []).forEach((x) => {
+    const parMuscle = {}, lignes = {};
+    Object.keys(x[4] || {}).forEach((g) => {
+      parMuscle[g] = x[2] / FATIGUE.minutesParSerie * poidsEffort(x[3]) * x[4][g];
+      lignes[g] = [x[2] + " min · RPE " + fmtNum(x[3]) + " → " + virgule(parMuscle[g], 1) + " séries équivalentes"];
+    });
+    ajouter(x[0], x[1], parMuscle, lignes, {});
+  });
+  const fPret = -Math.log(1 - FATIGUE.pret);
+  const somme = (l, h) => l.reduce((s, x) => (h < x.t ? s : s + x.u * Math.pow(0.5, (h - x.t) / 3600000 / x.T)), 0);
+  MUSCLES.forEach((g) => {
+    const r = res[g];
+    r.score = 1 - Math.exp(-r.somme);
+    r.etat = r.score > FATIGUE.fatigue ? 2 : r.score >= FATIGUE.pret ? 1 : 0;
+    r.pretDans = 0;
+    if (r.somme > fPret) { let d = 0; while (d < 720 && somme(r.termes, t + d * 3600000) > fPret) d += 0.25; r.pretDans = d; }
+  });
+  return res;
+}
+
+
+/* ============================ CORPS 3D (canvas) =========================== */
+
+const CORPS_FOND = [13, 15, 19];
+const CORPS = { vues: null, charge: null, erreur: false };
+
+function chargerImage(src) {
+  return new Promise((ok, ko) => { const i = new Image(); i.onload = () => ok(i); i.onerror = ko; i.src = src; });
+}
+
+/** Charge et prépare les deux vues une fois (≈ 0,7 Mo, gardées en cache par le service worker). */
+function chargerCorps() {
+  if (CORPS.vues || CORPS.charge) return CORPS.charge;
+  const vue = (v) => Promise.all(["gris", "cuivre", "orange", "ids"].map((n) => chargerImage("corps/" + v + "_" + n + (n === "ids" ? ".png" : ".jpg"))))
+    .then(([gris, cuivre, orange, ids]) => preparerVue({ gris, cuivre, orange, ids }));
+  CORPS.charge = Promise.all([vue("face"), vue("dos")])
+    .then(([face, dos]) => { CORPS.vues = { face, dos }; brancherCorps(); })
+    .catch(() => { CORPS.erreur = true; CORPS.charge = null; });
+  return CORPS.charge;
+}
+
+function preparerVue(imgs) {
+  const w = imgs.ids.naturalWidth, h = imgs.ids.naturalHeight, c = document.createElement("canvas");
+  c.width = w; c.height = h;
+  const x = c.getContext("2d", { willReadFrequently: true });
+  const lire = (im) => { x.clearRect(0, 0, w, h); x.drawImage(im, 0, 0); return x.getImageData(0, 0, w, h).data; };
+  const ids = lire(imgs.ids), n = w * h, grp = new Uint8Array(n), corps = new Uint8Array(n);
+  const sx = {}, sy = {}, nb = {};   // centres par groupe et par moitié d'image (« g12 » à gauche, « d12 » à droite)
+  for (let i = 0; i < n; i++) {
+    corps[i] = ids[i * 4 + 3] > 127 ? 1 : 0;
+    const g = corps[i] ? Math.round(ids[i * 4] / 12) : 0;
+    grp[i] = g;
+    if (g) { const k = (i % w < w / 2 ? "g" : "d") + g; sx[k] = (sx[k] || 0) + i % w; sy[k] = (sy[k] || 0) + Math.floor(i / w); nb[k] = (nb[k] || 0) + 1; }
+  }
+  const centres = {};
+  Object.keys(nb).forEach((k) => { centres[k] = { x: sx[k] / nb[k], y: sy[k] / nb[k], n: nb[k] }; });
+  return { w, h, grp, corps, couches: [lire(imgs.gris), lire(imgs.cuivre), lire(imgs.orange)], centres };
+}
+
+function flouBoite(m, w, h, r) {
+  const t = new Float32Array(w * h), o = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let s = 0; for (let k = -r; k <= r; k++) s += m[y * w + Math.min(w - 1, Math.max(0, x + k))]; t[y * w + x] = s / (2 * r + 1); }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let s = 0; for (let k = -r; k <= r; k++) s += t[Math.min(h - 1, Math.max(0, y + k)) * w + x]; o[y * w + x] = s / (2 * r + 1); }
+  return o;
+}
+
+/** etats[n° de groupe] = 0 prêt, 1 récupère, 2 fatigué ; sel = n° du groupe choisi (contour blanc). */
+function dessinerVue(canvas, v, etats, sel, traits) {
+  const { w, h } = v, ctx = canvas.getContext("2d"), out = ctx.createImageData(w, h), d = out.data;
+  // Halo orange autour des muscles fatigués, calculé au quart de la taille (ctx.filter manque sur Safari).
+  const q = 4, qw = Math.ceil(w / q), qh = Math.ceil(h / q);
+  let m = new Float32Array(qw * qh);
+  for (let y = 0; y < h; y += q) for (let x = 0; x < w; x += q) { const g = v.grp[y * w + x]; if (g && etats[g] === 2) m[(y / q) * qw + x / q] = 1; }
+  m = flouBoite(flouBoite(m, qw, qh, 3), qw, qh, 3);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x, p = i * 4, g = v.grp[i];
+    if (!v.corps[i]) {
+      const a = Math.min(1, m[Math.floor(y / q) * qw + Math.floor(x / q)] * 1.6);
+      d[p] = CORPS_FOND[0] + a * 230; d[p + 1] = CORPS_FOND[1] + a * 90; d[p + 2] = CORPS_FOND[2] + a * 10; d[p + 3] = 255;
+      continue;
+    }
+    const src = v.couches[g ? etats[g] || 0 : 0];
+    let r = src[p], gg = src[p + 1], b = src[p + 2];
+    if (g && g === sel) {
+      let bord = false;
+      for (let k = 1; k <= 3 && !bord; k++) {
+        if (v.grp[i - k] !== g || v.grp[i + k] !== g || v.grp[i - k * w] !== g || v.grp[i + k * w] !== g) bord = true;
+      }
+      if (bord) { r = gg = b = 255; } else { r = Math.min(255, r * 1.35 + 18); gg = Math.min(255, gg * 1.35 + 18); b = Math.min(255, b * 1.35 + 22); }
+    }
+    d[p] = r; d[p + 1] = gg; d[p + 2] = b; d[p + 3] = 255;
+  }
+  ctx.putImageData(out, 0, 0);
+  traits.forEach((t) => {
+    ctx.strokeStyle = t.couleur; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(t.x, t.y); ctx.lineTo(t.ex, t.ey); ctx.stroke();
+    ctx.fillStyle = "#ffffff"; ctx.beginPath(); ctx.arc(t.x, t.y, 9, 0, 7); ctx.fill();
+    ctx.strokeStyle = "#f07a26"; ctx.lineWidth = 5; ctx.stroke();
+  });
+}
+
+/** N° du groupe sous le doigt (le plus proche dans un carré de 12 px, les muscles fins sont durs à viser). */
+function groupeSous(v, fx, fy) {
+  const x = Math.round(fx * v.w), y = Math.round(fy * v.h);
+  let best = 0, dmin = 1e9;
+  for (let dy = -12; dy <= 12; dy += 2) for (let dx = -12; dx <= 12; dx += 2) {
+    const xx = x + dx, yy = y + dy;
+    if (xx < 0 || yy < 0 || xx >= v.w || yy >= v.h) continue;
+    const g = v.grp[yy * v.w + xx], dd = dx * dx + dy * dy;
+    if (g && dd < dmin) { dmin = dd; best = g; }
+  }
+  return best;
+}
+
+
+/* ================================ ÉCRAN =================================== */
+
+const COULEURS_ETAT = ["#3b3f47", "#8a4a28", "#f07a26"];
+
+/** Étiquettes et traits : les muscles fatigués (4 au plus) + celui qui est choisi, du côté où on les voit le mieux. */
+function etiquettesCorps(res, sel, largeur) {
+  if (!CORPS.vues) return { etiq: [], traits: { face: [], dos: [] } };
+  const S = (largeur || 195) / 600;   // pixels affichés par pixel d'image
+  const cibles = MUSCLES.filter((g) => res[g].etat === 2).sort((a, b) => res[b].score - res[a].score).slice(0, 4);
+  const gs = MUSCLES[sel - 1];
+  if (gs && cibles.indexOf(gs) < 0) cibles.push(gs);
+  const cotes = { face: [], dos: [] };
+  cibles.forEach((g) => {
+    const i = MUSCLES.indexOf(g) + 1, f = CORPS.vues.face.centres["g" + i], d = CORPS.vues.dos.centres["d" + i];
+    const vue = (f ? f.n : 0) >= (d ? d.n : 0) ? "face" : "dos", c = vue === "face" ? f : d;
+    if (c) cotes[vue].push({ g, i, c });
+  });
+  const etiq = [], traits = { face: [], dos: [] };
+  ["face", "dos"].forEach((vue) => {
+    let dernier = -1e9;
+    cotes[vue].sort((a, b) => a.c.y - b.c.y).forEach((o) => {
+      const y = Math.max(o.c.y * S, dernier + 18); dernier = y;
+      const choisi = o.i === sel;
+      etiq.push(`<span class="corps-etiq" style="top:${Math.round(y - 15)}px;${vue === "face" ? "left:6px" : "right:6px"};color:${choisi ? "#fff" : "#f7b37a"}">${esc(NOMS_MUSCLES[o.g].toUpperCase())}</span>`);
+      traits[vue].push({ x: o.c.x, y: o.c.y, ex: vue === "face" ? 0 : 600, ey: y / S, couleur: choisi ? "#ffffff" : "#f0a060" });
+    });
+  });
+  return { etiq, traits };
+}
+
+/** Partie qui change avec le curseur ou le muscle choisi (le curseur, lui, n'est pas redessiné pendant qu'on le tire). */
+function musclesDynamique(e) {
+  const m = e.muscles, h = etat.musclesHeures || 0, t = Date.now() + h * 3600000;
+  const res = fatigueMuscles(m, t);
+  const ordre = MUSCLES.slice().sort((a, b) => res[b].score - res[a].score);
+  if (!etat.muscleSel || !res[MUSCLES[etat.muscleSel - 1]]) etat.muscleSel = MUSCLES.indexOf(ordre[0]) + 1;
+  const g = MUSCLES[etat.muscleSel - 1], r = res[g];
+  const ligne = (k) => {
+    const x = res[k], i = MUSCLES.indexOf(k) + 1;
+    return `<button class="item muscle-ligne ${i === etat.muscleSel ? "on" : ""}" data-a="muscle" data-g="${i}" aria-pressed="${i === etat.muscleSel}">
+      <span class="muscle-pastille" style="background:${COULEURS_ETAT[x.etat]}"></span>
+      <span class="grow" style="font-weight:600">${NOMS_MUSCLES[k]}</span>
+      <b class="tnum">${virgule(x.score, 2)}</b>
+      <span class="xs muted muscle-pret">${x.pretDans ? "prêt dans " + dureeCourte(x.pretDans) : ""}</span></button>`;
+  };
+  const groupes = [["Fatigués", 2], ["Récupèrent", 1]].map(([titre, k]) => {
+    const l = ordre.filter((x) => res[x].etat === k);
+    return l.length ? `<h3 class="muscles-titre">${titre}</h3><div class="liste">${l.map(ligne).join("")}</div>` : "";
+  }).join("");
+  const prets = ordre.filter((x) => res[x].etat === 0).map((x) => NOMS_MUSCLES[x].toLowerCase());
+  const termes = r.apports.map((a) => a.bilan.split("= ").pop());
+  const detail = `<div class="muscle-detail">
+      <div class="row between"><b style="font-size:20px">${esc(NOMS_MUSCLES[g].toUpperCase())}</b>
+        <span class="badge" style="background:${COULEURS_ETAT[r.etat]};color:${r.etat === 2 ? "#17213a" : "#fff"}">${ETATS_MUSCLE[r.etat]} · ${virgule(r.score, 2)}</span></div>
+      <p class="sm">${r.pretDans ? "Prêt (score sous 0,25) dans " + dureeCourte(r.pretDans) + ", vers " + quandMuscle(t + r.pretDans * 3600000) + ", sans nouvelle séance." : "Prêt : peut être retravaillé."}</p>
+      ${r.apports.length ? r.apports.map((a) => `<div class="muscle-apport"><p class="xs" style="font-weight:700">${esc(a.jour)}</p>
+        ${a.lignes.map((l) => `<p class="xs">${esc(l)}</p>`).join("")}<p class="xs accent-txt">${esc(a.bilan)}</p></div>`).join("")
+        : `<p class="xs muted">Pas travaillé ces 14 derniers jours.</p>`}
+      ${r.apports.length ? `<p class="xs muted">Somme : ${termes.join(" + ")} = ${virgule(r.somme, 2)} → score = 1 − e^(−${virgule(r.somme, 2)}) = ${virgule(r.score, 2)}.</p>` : ""}
+    </div>`;
+  const { etiq } = etiquettesCorps(res, etat.muscleSel);
+  return { res, etiq: etiq.join(""), liste: detail + groupes + `<p class="xs muted mt">Prêts : ${prets.join(", ") || "aucun"}.</p>` };
+}
+
+/** Bloc « Fatigue musculaire » de la fiche élève. */
+function blocMuscles(e) {
+  const m = e && e.muscles;
+  if (!m) return "";
+  if (!(m.s || []).length && !(m.sp || []).length) {
+    return `<div class="card stack mt"><h3>Fatigue musculaire</h3><p class="sm muted">Aucune séance notée ces 14 derniers jours.</p></div>`;
+  }
+  chargerCorps();
+  const h = etat.musclesHeures || 0;
+  const dyn = musclesDynamique(e);
+  const corps = CORPS.erreur ? `<p class="sm" style="padding:16px;color:#c9ccd3">Corps 3D pas chargé (réseau ?). La liste ci-dessous reste juste.</p>`
+    : `<div class="corps"><canvas id="corps-face" width="600" height="1200" data-vue="face" role="img" aria-label="Corps de face : touchez un muscle"></canvas>
+       <canvas id="corps-dos" width="600" height="1200" data-vue="dos" role="img" aria-label="Corps de dos : touchez un muscle"></canvas>
+       <div id="corps-etiq">${dyn.etiq}</div>${CORPS.vues ? "" : `<span class="corps-charge">Chargement du corps…</span>`}</div>`;
+  return `<div class="card muscles mt" id="muscles">
+    <div class="row between"><h3>Fatigue <span style="color:#f07a26">musculaire</span></h3><span class="xs" id="muscles-quand">${h ? "+ " + dureeCourte(h) : "maintenant"}</span></div>
+    ${corps}
+    <label class="row between xs" for="muscles-heures"><span>Voir dans</span><b id="muscles-dans">${h ? "+ " + dureeCourte(h) + " (" + quandMuscle(Date.now() + h * 3600000) + ")" : "maintenant"}</b></label>
+    <input id="muscles-heures" type="range" min="0" max="120" step="3" value="${h}" data-in="muscles-heures">
+    <div class="row muscles-legende xs"><span><i style="background:#3b3f47"></i>Prêt</span><span><i style="background:#8a4a28"></i>Récupère</span><span><i style="background:#f07a26"></i>Fatigué</span></div>
+    ${m.sansMuscles ? `<p class="xs" style="color:#c9ccd3">${m.sansMuscles} exo${m.sansMuscles > 1 ? "s" : ""} sans muscles au glossaire (colonne Muscles) : pas comptés.</p>` : ""}
+    </div><div id="muscles-liste">${dyn.liste}</div>`;
+}
+
+/** Après chaque rendu de la fiche : peint les deux vues (rien si les images ne sont pas encore là). */
+function brancherCorps() {
+  const e = etat.vue === "coachFiche" && coachEleve(etat.coachEleve);
+  const cf = document.getElementById("corps-face"), cd = document.getElementById("corps-dos");
+  if (!e || !e.muscles || !CORPS.vues || !cf || !cd) return;
+  const res = fatigueMuscles(e.muscles, Date.now() + (etat.musclesHeures || 0) * 3600000);
+  const etats = {};
+  MUSCLES.forEach((g, i) => { etats[i + 1] = res[g].etat; });
+  const { etiq, traits } = etiquettesCorps(res, etat.muscleSel, cf.getBoundingClientRect().width);
+  dessinerVue(cf, CORPS.vues.face, etats, etat.muscleSel, traits.face);
+  dessinerVue(cd, CORPS.vues.dos, etats, etat.muscleSel, traits.dos);
+  const el = document.getElementById("corps-etiq");
+  if (el) el.innerHTML = etiq.join("");
+  const ch = document.querySelector(".corps-charge");
+  if (ch) ch.remove();
+}
+
+/** Curseur ou muscle choisi : seulement la liste et le corps, pour ne pas lâcher le curseur pendant qu'on le tire. */
+function majMuscles() {
+  const e = coachEleve(etat.coachEleve);
+  const l = document.getElementById("muscles-liste");
+  if (!e || !e.muscles || !l) return;
+  l.innerHTML = musclesDynamique(e).liste;
+  const h = etat.musclesHeures || 0;
+  const dans = document.getElementById("muscles-dans"), quand = document.getElementById("muscles-quand");
+  if (dans) dans.textContent = h ? "+ " + dureeCourte(h) + " (" + quandMuscle(Date.now() + h * 3600000) + ")" : "maintenant";
+  if (quand) quand.textContent = h ? "+ " + dureeCourte(h) : "maintenant";
+  brancherCorps();
+}
+
+document.addEventListener("input", (ev) => {
+  if (ev.target.dataset && ev.target.dataset.in === "muscles-heures") { etat.musclesHeures = Number(ev.target.value); majMuscles(); }
+});
+document.addEventListener("click", (ev) => {
+  const c = ev.target.closest && ev.target.closest("canvas[data-vue]");
+  if (!c || !CORPS.vues) return;
+  const r = c.getBoundingClientRect();
+  const g = groupeSous(CORPS.vues[c.dataset.vue], (ev.clientX - r.left) / r.width, (ev.clientY - r.top) / r.height);
+  if (g) { etat.muscleSel = g; majMuscles(); }
+});

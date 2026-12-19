@@ -7,9 +7,9 @@
  *   GitHub vX.Y.Z du dépôt) : correctif → Y+1 ; nouvelle fonction → X+1, Y=0 ;
  *   gros changement → 2.0.0. (Avant le 2026-10-25 : ma-seance-v1…v20 = v1.0.0.)
  */
-const VERSION = "flx-v1.20.0";
+const VERSION = "flx-v1.21.0";
 const FICHIERS = [
-  "./", "index.html", "style.css", "app.js", "coach.js", "db.js", "sync.js", "demo.js",
+  "./", "index.html", "style.css", "app.js", "coach.js", "muscles.js", "db.js", "sync.js", "demo.js",
   "manifest.webmanifest", "icon-192.png", "icon-512.png", "icon.svg", "favicon-32.png",
   "apple-touch-icon.png", "fonts/inter.woff2", "fonts/archivo.woff2"
 ];
@@ -44,6 +44,14 @@ self.addEventListener("fetch", function (e) {
   e.respondWith(
     caches.match(e.request, { ignoreSearch: true }).then(function (r) {
       if (r) return r;
+      // Corps 3D de l'app de Félix (≈ 0,7 Mo) : pas téléchargé par les élèves à
+      // l'installation, gardé au premier affichage pour marcher ensuite sans réseau.
+      if (url.pathname.indexOf("/corps/") !== -1) {
+        return fetch(e.request).then(function (rep) {
+          if (rep.ok) { const copie = rep.clone(); caches.open(VERSION).then(function (c) { c.put(e.request, copie); }); }
+          return rep;
+        });
+      }
       return fetch(e.request).catch(function () {
         return e.request.mode === "navigate" ? caches.match("index.html") : Response.error();
       });
