@@ -93,6 +93,7 @@ async function envoyerVideo_(config, e, bilan) {
   }
   let debut = e.recu || 0;     // le serveur corrige si Drive n'a pas exactement ça
   for (let tours = 0; tours < 400; tours++) {
+    if (typeof self.surProgresVideo === "function") self.surProgresVideo(e.id, debut / blob.size);
     let rep;
     try {
       const morceau = blob.slice(debut, debut + VIDEO_MORCEAU);
@@ -104,6 +105,7 @@ async function envoyerVideo_(config, e, bilan) {
       e.essais = (e.essais || 0) + 1;
       e.erreur = "Pas de réseau (" + err.message + ")";
       await envoiMettre(e);
+      if (typeof self.surProgresVideo === "function") self.surProgresVideo(e.id, null);
       return false;
     }
     if (!rep || !rep.ok) {
@@ -112,7 +114,10 @@ async function envoyerVideo_(config, e, bilan) {
       await envoiMettre(e);
       return true;
     }
-    if (rep.occupe) return false;
+    if (rep.occupe) {
+      if (typeof self.surProgresVideo === "function") self.surProgresVideo(e.id, null);
+      return false;
+    }
     if (rep.fini) {
       await videoEnvoiDel(e.id);
       await envoiSupprimer(e.id);
@@ -125,7 +130,6 @@ async function envoyerVideo_(config, e, bilan) {
     e.recu = debut;
     e.erreur = "";
     await envoiMettre(e);
-    if (typeof self.surProgresVideo === "function") self.surProgresVideo(e.id, debut / blob.size);
   }
   return false;
 }

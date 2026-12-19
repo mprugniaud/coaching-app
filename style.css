@@ -430,3 +430,17 @@ h1.row .btn.icon { width: 32px; height: 32px; color: var(--fg-muted); }
 .bascule.on { background: var(--success); }
 .bascule.on::after { transform: translateX(18px); }
 select.champ.court { width: auto; padding: 6px 8px; }
+
+/* Caméra de l'app : vidéo pour Félix (v1.18.0) */
+#tournage { position: fixed; inset: 0; z-index: 60; background: #000; color: #fff; display: flex; flex-direction: column; }
+#tournage[hidden] { display: none; }
+#tournage .flux { flex: 1; min-height: 0; width: 100%; object-fit: contain; background: #000; }
+#tournage .flux.miroir { transform: scaleX(-1); }
+#tournage .haut { position: absolute; top: calc(10px + env(safe-area-inset-top)); left: 12px; right: 12px; display: flex; justify-content: space-between; align-items: center; }
+#tournage .haut .btn.icon { background: rgba(0,0,0,.45); color: #fff; border-color: transparent; }
+.chrono-tournage { background: rgba(0,0,0,.45); padding: 6px 12px; border-radius: 99px; font-weight: 600; }
+.chrono-tournage.on { color: #ff5a4f; }
+#tournage .bas { padding: 16px 16px calc(20px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.declencheur { width: 76px; height: 76px; border-radius: 50%; border: 4px solid #fff; background: transparent; padding: 0; display: grid; place-items: center; cursor: pointer; }
+.declencheur span { width: 60px; height: 60px; border-radius: 50%; background: #e5342a; transition: all .15s; }
+.declencheur.stop span { width: 30px; height: 30px; border-radius: 6px; }

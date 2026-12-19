@@ -58,6 +58,8 @@ const etat = {
   form: null,          // séance en cours de déclaration
   progEdit: null,      // séance programmée en cours de modification
   videoEls: {},        // yt → <video>, gardées d'un rendu à l'autre
+  progresVideo: {},    // id d'envoi de vidéo → part envoyée, pendant l'envoi dans la page
+  tournage: null,      // caméra de l'app ouverte (vidéo pour Félix)
   sons: true,          // bande-son de la séance (réglage, kv « sons »)
   enLigne: navigator.onLine,
   installer: null      // proposition d'installation de Chrome (beforeinstallprompt)
@@ -503,6 +505,7 @@ document.addEventListener("visibilitychange", () => {
 
 // Bouton retour d'Android : revenir d'un écran plutôt que fermer l'app.
 window.addEventListener("popstate", (e) => {
+  if (etat.tournage) fermerTournage();
   if (etat.menu !== null) { if (etat.menu.video) oublierVideoChoisie(); etat.menu = null; rendre(); return; }
   const vue = (e.state && e.state.vue) || "accueil";
   if (etat.vue === "seance" && vue !== "recap" && vue !== "seance") sortirSeance();
@@ -1757,18 +1760,28 @@ function envoisVideo() {
     const part = e.donnees && e.donnees.taille ? (e.recu || 0) / e.donnees.taille : 0;
     return `<div class="card row" style="margin-bottom:12px"><div class="tile">${ic("camera")}</div>
       <div class="grow"><h3>Vidéo pour Félix</h3><p class="xs muted">${esc((e.donnees && e.donnees.exo) || "")} ·
-        <span id="prog-${esc(e.id)}">${texteProgresVideo(part)}</span></p></div></div>`;
+        <span id="prog-${esc(e.id)}">${esc(texteProgresVideo(etat.progresVideo[e.id] ?? null, part, e.erreur))}</span></p></div></div>`;
   }).join("");
 }
 
-function texteProgresVideo(part) {
-  if (!etat.enLigne) return "part dès qu'il y a du réseau";
-  return part > 0 ? "envoi… " + Math.min(99, Math.round(part * 100)) + " %" : "en attente d'envoi";
+/**
+ * enCours : part envoyée si un envoi tourne dans la page (null sinon). Sans envoi
+ * en cours, on dit pourquoi elle attend : pas de réseau, coupure (avec la raison),
+ * ou pas encore partie.
+ */
+function texteProgresVideo(enCours, part, erreur) {
+  if (enCours !== null) return "envoi… " + Math.min(99, Math.round(enCours * 100)) + " %";
+  if (!etat.enLigne) return "part dès qu'il y a du réseau" + (part > 0 ? " (" + Math.round(part * 100) + " % déjà envoyés)" : "");
+  if (erreur) return "envoi coupé" + (part > 0 ? " à " + Math.round(part * 100) + " %" : "") + " (" + erreur + "), reprise à la prochaine ouverture";
+  return part > 0 ? "envoi en pause à " + Math.round(part * 100) + " %, reprise à la prochaine ouverture" : "en attente d'envoi";
 }
 
+/** Appelée par sync.js avant chaque morceau (part envoyée) et à la fin (null). */
 self.surProgresVideo = (id, part) => {
+  if (part === null) delete etat.progresVideo[id];
+  else etat.progresVideo[id] = part;
   const el = document.getElementById("prog-" + id);
-  if (el && part !== null) el.textContent = texteProgresVideo(part);
+  if (el && part !== null) el.textContent = texteProgresVideo(part, part, "");
 };
 
 function vueAccueil() {
@@ -2234,11 +2247,16 @@ function feuilleVideo(m) {
   const f = m.fichier;
   let corps;
   if (!f) {
+    // Caméra de l'app (vidéo légère, 480p) si le navigateur la permet ; sinon l'appareil photo du téléphone.
+    const filmer = cameraDispo()
+      ? `<button class="btn block hero-btn" style="margin:0 12px 8px;width:calc(100% - 24px)" data-a="video-camera">${ic("camera")}Filmer maintenant</button>`
+      : `<label class="btn block hero-btn" style="margin:0 12px 8px;width:calc(100% - 24px)">${ic("camera")}Filmer maintenant
+        <input type="file" accept="video/*" capture="environment" data-in="video-fichier" hidden></label>`;
     corps = `<p class="sm muted" style="padding:0 12px 8px">Pose le téléphone à 2-3 m, tout le corps dans le cadre, de profil ou de face selon ce que tu veux montrer. 1 minute suffit.</p>
-      <label class="btn block hero-btn" style="margin:0 12px 8px;width:calc(100% - 24px)">${ic("camera")}Filmer maintenant
-        <input type="file" accept="video/*" capture="environment" data-in="video-fichier" hidden></label>
+      ${filmer}
       <label class="btn outline block" style="margin:0 12px 8px;width:calc(100% - 24px)">${ic("galerie")}Choisir une vidéo déjà faite
-        <input type="file" accept="video/*" data-in="video-fichier" hidden></label>`;
+        <input type="file" accept="video/*" data-in="video-fichier" hidden></label>
+      ${cameraDispo() ? `<p class="xs muted" style="padding:0 12px 6px">Une vidéo de la galerie est plus lourde : son envoi prend plusieurs minutes.</p>` : ""}`;
   } else {
     const mo = f.taille / 1048576;
     corps = `${etat.videoUrl ? `<video class="apercu-video" src="${esc(etat.videoUrl)}" controls playsinline muted preload="metadata"></video>` : ""}
@@ -2284,7 +2302,117 @@ function dureeVideo(url) {
   });
 }
 
-async function videoChoisie(fichier) {
+/* --- Caméra de l'app (2026-12-19, v1.18.0) ---
+ * L'appareil photo du téléphone filme en 1080p ou 4K (30 à 100 Mo pour 30 s) et
+ * une page web ne peut pas lui imposer une qualité : l'envoi prenait plusieurs
+ * minutes (≈ 30 s par morceau de 4 Mo). La caméra est donc ouverte DANS l'app
+ * (getUserMedia + MediaRecorder) : 480p, sans son, ≈ 1 Mbit/s → 30 s ≈ 4 Mo.
+ * Écran à part (#tournage), hors de rendre() : un redessin couperait l'aperçu.
+ */
+const TOURNAGE_DEBIT = 1000000;      // bits/s : assez pour voir un geste
+const TOURNAGE_MAX_S = 120;          // arrêt automatique
+
+const cameraDispo = () => !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
+
+/** Premier format que le navigateur sait enregistrer : mp4 (iPhone, Chrome récent), sinon webm. */
+function formatTournage() {
+  const f = ["video/mp4;codecs=avc1", "video/mp4", "video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"];
+  return f.find((t) => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) || "";
+}
+
+async function ouvrirTournage(face) {
+  const t = etat.tournage || (etat.tournage = { face: "environment" });
+  if (face) t.face = face;
+  if (t.flux) t.flux.getTracks().forEach((p) => p.stop());
+  try {
+    t.flux = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: { ideal: t.face }, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30, max: 30 } }
+    });
+  } catch (err) {
+    fermerTournage();
+    toast(err && err.name === "NotAllowedError"
+      ? "Caméra refusée : autorise-la dans les réglages du navigateur, ou choisis une vidéo déjà faite."
+      : "Caméra indisponible (" + (err && err.message || err) + ") : choisis une vidéo déjà faite.", 6000);
+    return;
+  }
+  let el = document.getElementById("tournage");
+  if (!el) { el = document.createElement("div"); el.id = "tournage"; document.body.appendChild(el); }
+  el.hidden = false;
+  dessinerTournage();
+  garderEcran(true);
+}
+
+function dessinerTournage() {
+  const t = etat.tournage, el = document.getElementById("tournage");
+  if (!t || !el) return;
+  const enCours = !!t.enregistreur;
+  el.innerHTML = `<video class="flux ${t.face === "user" ? "miroir" : ""}" autoplay playsinline muted></video>
+    <div class="haut"><button class="btn icon" data-a="tournage-fermer" aria-label="Fermer">${ic("x")}</button>
+      <span class="chrono-tournage tnum ${enCours ? "on" : ""}" id="chrono-tournage">${enCours ? "● " : ""}${mmss(t.secondes || 0)}</span>
+      <button class="btn icon" data-a="tournage-retourner" aria-label="Changer de caméra" ${enCours ? "disabled" : ""}>${ic("rafraichir")}</button></div>
+    <div class="bas"><button class="declencheur ${enCours ? "stop" : ""}" data-a="${enCours ? "tournage-stop" : "tournage-go"}"
+      aria-label="${enCours ? "Arrêter" : "Filmer"}"><span></span></button>
+      <p class="xs">${enCours ? "Touche pour arrêter" : "Tout le corps dans le cadre, puis touche pour filmer"}</p></div>`;
+  el.querySelector("video").srcObject = t.flux;
+}
+
+function demarrerTournage() {
+  const t = etat.tournage;
+  if (!t || !t.flux || t.enregistreur) return;
+  const type = formatTournage();
+  let r;
+  try { r = new MediaRecorder(t.flux, Object.assign({ videoBitsPerSecond: TOURNAGE_DEBIT }, type ? { mimeType: type } : {})); }
+  catch (err) { toast("Enregistrement impossible sur ce téléphone : choisis une vidéo déjà faite.", 6000); fermerTournage(); return; }
+  t.morceaux = [];
+  t.secondes = 0;
+  t.debut = Date.now();
+  r.ondataavailable = (ev) => { if (ev.data && ev.data.size) t.morceaux.push(ev.data); };
+  r.onstop = () => finTournage(r.mimeType || type);
+  t.enregistreur = r;
+  r.start(1000);
+  t.minuteur = setInterval(() => {
+    t.secondes = Math.floor((Date.now() - t.debut) / 1000);
+    const c = document.getElementById("chrono-tournage");
+    if (c) c.textContent = "● " + mmss(t.secondes);
+    if (t.secondes >= TOURNAGE_MAX_S) arreterTournage();
+  }, 250);
+  dessinerTournage();
+}
+
+function arreterTournage() {
+  const t = etat.tournage;
+  if (t && t.enregistreur && t.enregistreur.state !== "inactive") t.enregistreur.stop();
+}
+
+/** Vidéo enregistrée : même suite qu'une vidéo choisie (revoir, question, envoyer). */
+function finTournage(type) {
+  const t = etat.tournage;
+  if (!t) return;
+  const base = String(type || "video/webm").split(";")[0];
+  const blob = new Blob(t.morceaux || [], { type: base });
+  // Le webm de Chrome n'a pas de durée dans ses métadonnées : celle du chrono fait foi.
+  const duree = Math.max(1, Math.round((Date.now() - t.debut) / 1000));
+  fermerTournage();
+  if (!blob.size) { toast("Rien n'a été enregistré : réessaie.", 4000); return; }
+  const f = new File([blob], "video." + (base === "video/mp4" ? "mp4" : "webm"), { type: base });
+  videoChoisie(f, duree);
+}
+
+function fermerTournage() {
+  const t = etat.tournage;
+  if (t) {
+    clearInterval(t.minuteur);
+    if (t.enregistreur && t.enregistreur.state !== "inactive") { t.enregistreur.onstop = null; t.enregistreur.stop(); }
+    if (t.flux) t.flux.getTracks().forEach((p) => p.stop());
+  }
+  etat.tournage = null;
+  const el = document.getElementById("tournage");
+  if (el) { el.hidden = true; el.innerHTML = ""; }
+  if (etat.vue !== "seance") garderEcran(false);
+}
+
+async function videoChoisie(fichier, dureeConnue) {
   const m = etat.menu && etat.menu.video;
   if (!m || !fichier) return;
   if (fichier.size > VIDEO_MAX_OCTETS) {
@@ -2294,7 +2422,7 @@ async function videoChoisie(fichier) {
   oublierVideoChoisie();
   etat.videoFichier = fichier;
   etat.videoUrl = URL.createObjectURL(fichier);
-  const duree = await dureeVideo(etat.videoUrl);
+  const duree = dureeConnue || await dureeVideo(etat.videoUrl);
   if (etat.menu !== null && etat.menu.video === m) {
     m.fichier = { taille: fichier.size, mime: fichier.type || "video/mp4", duree: duree };
     rendre();
@@ -3104,6 +3232,11 @@ const actions = {
     const t = trouverSeance(etat.apercu), x = t && t.seance.exos[etat.apercuExo];
     if (x) ouvrirFeuilleVideo({ exo: x.nom, seance: t.seance.titre, onglet: t.semaine.onglet });
   },
+  "video-camera": () => ouvrirTournage(),
+  "tournage-go": () => demarrerTournage(),
+  "tournage-stop": () => arreterTournage(),
+  "tournage-fermer": () => fermerTournage(),
+  "tournage-retourner": () => ouvrirTournage(etat.tournage && etat.tournage.face === "user" ? "environment" : "user"),
   "video-autre": () => { oublierVideoChoisie(); etat.menu.video.fichier = null; rendre(); },
   "video-envoyer": () => envoyerVideoChoisie(),
   "menu-fermer": () => { if (etat.menu !== null) history.back(); },
