@@ -465,3 +465,8 @@ select.champ.court { width: auto; padding: 6px 8px; }
 .muscle-ligne.on { box-shadow: inset 3px 0 0 var(--accent); }
 .muscle-pastille { width: 12px; height: 12px; border-radius: 3px; flex: none; }
 .muscle-pret { width: 92px; text-align: right; flex: none; }
+
+/* Onglets de la fiche élève (Charge / Séances / Muscles) */
+.fiche-onglets { display: flex; gap: 4px; padding: 4px; margin-top: 14px; border-radius: 12px; background: var(--muted); }
+.fiche-onglets button { flex: 1; padding: 8px 4px; border: 0; border-radius: 9px; background: transparent; color: var(--fg-muted); font: inherit; font-weight: 600; font-size: 14px; cursor: pointer; }
+.fiche-onglets button.on { background: var(--card); color: var(--fg); box-shadow: 0 1px 3px rgba(0,0,0,.12); }

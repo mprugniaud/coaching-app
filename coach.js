@@ -291,7 +291,8 @@ function boutonsCarte(c) {
   const wa = (libelle) => e && e.tel && msg
     ? `<button class="btn sm wa grow" data-a="coach-whatsapp" data-id="${esc(c.id)}">${ic("message", "sm")}${libelle}</button>` : "";
   const ok = `<button class="btn sm outline icone-seule" data-a="coach-traiter" data-id="${esc(c.id)}" aria-label="Marquer comme traité">${ic("check", "sm")}</button>`;
-  const fiche = e && etat.vue !== "coachFiche" ? `<button class="btn sm outline" data-a="coach-eleve" data-id="${esc(e.id)}">Sa fiche</button>` : "";
+  const versMuscles = c.detail && c.detail.motif === "muscles" ? ` data-onglet="muscles"` : "";   // alerte muscles : la fiche s'ouvre sur ses muscles
+  const fiche = e && etat.vue !== "coachFiche" ? `<button class="btn sm outline" data-a="coach-eleve" data-id="${esc(e.id)}"${versMuscles}>Sa fiche</button>` : "";
   if (c.type === "finie") return `<button class="btn sm grow" data-a="coach-carte" data-id="${esc(c.id)}">Voir et féliciter</button>${ok}`;
   if (c.type === "video") return `<button class="btn sm grow" data-a="coach-carte" data-id="${esc(c.id)}">${ic("lecture", "sm")}Regarder et répondre</button>${ok}`;
   // Sans numéro, le bouton principal devient « Sa fiche ».
@@ -388,6 +389,8 @@ function vueCoachVideo(c) {
   return h + blocReponse(c, e);
 }
 
+const FICHE_ONGLETS = [["charge", "Charge"], ["seances", "Séances"], ["muscles", "Muscles"]];
+
 function vueCoachFiche() {
   const e = coachEleve(etat.coachEleve);
   if (!e) return `<button class="back" data-a="retour">${ic("gauche", "sm")}Élèves</button><div class="card vide-etat">Élève introuvable.</div>`;
@@ -397,8 +400,15 @@ function vueCoachFiche() {
     <div class="top"><div><h1>${esc(e.nom)}</h1>
       <p class="sm muted">${esc(e.onglet || "")}${e.onglet ? " · " : ""}<span class="${COACH_STATUTS[e.statut] || ""}">${esc(e.statut || "")}</span>${e.total ? ", " + e.faites + " séance" + (e.faites > 1 ? "s" : "") + " sur " + e.total : ""}</p></div></div>`;
   h += cartes.map(carteCoach).join("");
-  h += blocMuscles(e);   // muscles.js
-  if (e.charges && e.charges.length) {
+  // Trois onglets (demandé par Melchior le 2026-12-19) : la fiche devenait trop longue avec les muscles.
+  // L'onglet choisi reste d'un élève à l'autre (comparer la charge de deux élèves sans re-choisir).
+  const onglet = FICHE_ONGLETS.some(([k]) => k === etat.ficheOnglet) ? etat.ficheOnglet : "charge";
+  h += `<div class="fiche-onglets" role="tablist">` + FICHE_ONGLETS.map(([k, l]) =>
+    `<button role="tab" aria-selected="${onglet === k}" class="${onglet === k ? "on" : ""}" data-a="fiche-onglet" data-k="${k}">${l}</button>`).join("") + `</div>`;
+  if (onglet === "muscles") h += blocMuscles(e) || `<div class="card mt"><p class="sm muted">Pas de données de muscles.</p></div>`;   // muscles.js
+  if (onglet === "charge" && !(e.charges && e.charges.length)) h += `<div class="card mt"><p class="sm muted">Pas de suivi de charge pour cet élève.</p></div>`;
+  if (onglet === "seances" && !(e.seances || []).length) h += `<div class="card mt"><p class="sm muted">Aucune séance dans sa semaine en tête.</p></div>`;
+  if (onglet === "charge" && e.charges && e.charges.length) {
     const ici = new Date();
     const semaines = e.charges.map((v, i) => {
       const l = new Date(ici.getFullYear(), ici.getMonth(), ici.getDate() - 7 * i, 12);
@@ -410,7 +420,7 @@ function vueCoachFiche() {
       ${graphiqueCharge(semaines, e.chronique)}
       <p class="xs subtle">Durée × RPE. Pointillés : moyenne des 4 semaines avant la semaine dernière.</p></div>`;
   }
-  if ((e.seances || []).length) {
+  if (onglet === "seances" && (e.seances || []).length) {
     h += `<h2>${esc(e.onglet || "Cette semaine")}</h2><div class="liste">` + e.seances.map((s) => `<div class="item">
       ${pastillesSeances([s])}<div class="grow"><p style="font-weight:600">${esc(s.titre)}</p>
       <p class="xs muted">${s.statut === "faite" ? "faite" : s.statut === "en_cours" ? "en cours, " + s.remplis + "/" + s.attendu + " RPE" : "à faire"}</p></div>
@@ -539,7 +549,7 @@ function coachOuvrirCarte(id, remplacer) {
   const c = coachCartes().find((x) => x.id === id);
   if (!c) { toast("Cette carte a déjà été traitée."); return; }
   if (c.type === "finie" || c.type === "video") { etat.coachCarte = id; remplacer ? allerA("coachCarte") : naviguer("coachCarte"); return; }
-  if (c.detail && c.detail.classeur && c.type === "alerte") { etat.coachEleve = c.detail.classeur; naviguer("coachFiche"); return; }
+  if (c.detail && c.detail.classeur && c.type === "alerte") { etat.coachEleve = c.detail.classeur; if (c.detail.motif === "muscles") etat.ficheOnglet = "muscles"; naviguer("coachFiche"); return; }
   allerA("coachTraiter");
 }
 
@@ -638,7 +648,8 @@ function appareil() {
 const ACTIONS_COACH = {
   "coach-onglet": (d) => allerA(d.vue),
   "coach-actualiser": () => { coachCharger(); rendre(); },
-  "coach-eleve": (d) => { etat.coachEleve = d.id; etat.musclesHeures = 0; etat.muscleSel = 0; naviguer("coachFiche"); },
+  "coach-eleve": (d) => { etat.coachEleve = d.id; etat.musclesHeures = 0; etat.muscleSel = 0; if (d.onglet) etat.ficheOnglet = d.onglet; naviguer("coachFiche"); },
+  "fiche-onglet": (d) => { etat.ficheOnglet = d.k; rendre(); },
   "muscle": (d) => { etat.muscleSel = Number(d.g); majMuscles(); },
   "coach-carte": (d) => coachOuvrirCarte(d.id, false),
   "coach-traiter": (d) => {
