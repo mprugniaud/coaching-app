@@ -337,7 +337,10 @@ function blocMuscles(e) {
        <canvas id="corps-dos" width="600" height="1200" data-vue="dos" role="img" aria-label="Corps de dos : touchez un muscle"></canvas>
        <div id="corps-etiq">${dyn.etiq}</div>${CORPS.vues ? "" : `<span class="corps-charge">Chargement du corps…</span>`}</div>`;
   return `<div class="card muscles mt" id="muscles">
-    <div class="row between"><h3>Fatigue <span style="color:#f07a26">musculaire</span></h3><span class="xs" id="muscles-quand">${h ? "+ " + dureeCourte(h) : "maintenant"}</span></div>
+    <div class="row between"><h3>Fatigue <span style="color:#f07a26">musculaire</span></h3>
+      <span class="row" style="gap:10px"><span class="xs" id="muscles-quand">${h ? "+ " + dureeCourte(h) : "maintenant"}</span>
+      <button class="muscles-aide-btn ${etat.musclesAide ? "on" : ""}" data-a="muscles-aide" aria-expanded="${!!etat.musclesAide}" aria-label="Comment ça marche ?">?</button></span></div>
+    ${etat.musclesAide ? aideMuscles() : ""}
     ${corps}
     <label class="row between xs" for="muscles-heures" style="margin-top:10px"><span>Voir dans</span><b id="muscles-dans">${h ? "+ " + dureeCourte(h) + " (" + quandMuscle(Date.now() + h * 3600000) + ")" : "maintenant"}</b></label>
     <div id="muscles-courbe">${courbeMuscle(e)}</div>
@@ -345,6 +348,23 @@ function blocMuscles(e) {
     <div class="row muscles-legende xs"><span><i style="background:#3b3f47"></i>Prêt</span><span><i style="background:#8a4a28"></i>Récupère</span><span><i style="background:#f07a26"></i>Fatigué</span></div>
     ${m.sansMuscles ? `<p class="xs" style="color:#c9ccd3">${m.sansMuscles} exo${m.sansMuscles > 1 ? "s" : ""} sans muscles au glossaire (colonne Muscles) : pas comptés.</p>` : ""}
     </div><div id="muscles-liste">${dyn.liste}</div>`;
+}
+
+/**
+ * Explication du bloc, ouverte par le « ? » (demandée par Melchior le 2026-12-20 : « c'est compliqué »).
+ * Les chiffres viennent des constantes : changer FATIGUE ou DEMI_VIE_MUSCLES change le texte.
+ */
+function aideMuscles() {
+  const dv = (g) => DEMI_VIE_MUSCLES[g] + " h";
+  return `<div class="muscles-aide">
+    <p><b>Ce que ça montre.</b> Une estimation de la fatigue de chaque muscle, d'après les séances de ces 14 derniers jours. À croiser avec ce que l'élève ressent.</p>
+    <p><b>Ce qui fatigue.</b> Chaque exo fatigue ses muscles : plus il y a de séries et plus le RPE est haut, plus ça compte (RPE 4 ou moins : presque rien, échec : un peu plus). Un muscle secondaire compte à moitié. Matchs, courses et autres sports comptent aussi, selon leur durée et leur RPE.</p>
+    <p><b>La récupération.</b> La fatigue baisse de moitié en ${dv("biceps")} pour les bras, épaules et abdos, ${dv("pectoraux")} pour les pecs, le dos et les trapèzes, ${dv("quadriceps")} pour les jambes et les lombaires. Un exo nouveau pour l'élève (pas fait depuis 3 semaines) récupère 1,5 fois plus lentement : courbatures.</p>
+    <p><b>Le score</b>, de 0 à 1 : <span class="aide-etat" style="background:#3b3f47">prêt</span> sous ${virgule(FATIGUE.pret, 2)}, <span class="aide-etat" style="background:#8a4a28">récupère</span> jusqu'à ${virgule(FATIGUE.fatigue, 1)}, <span class="aide-etat" style="background:#f07a26;color:#17213a">fatigué</span> au-dessus.</p>
+    <p><b>Toucher un muscle</b> (sur le corps ou dans la liste) : son détail en bas, séance par séance.</p>
+    <p><b>Le curseur « Voir dans »</b> avance le temps, jusqu'à 5 jours, comme si l'élève ne faisait plus rien : pour voir quand il sera prêt. La courbe au-dessus suit le muscle choisi.</p>
+    <p><b>Pas comptés :</b> les exos sans muscles dans le glossaire (colonne E) et ceux sans RPE.</p>
+  </div>`;
 }
 
 /** Après chaque rendu de la fiche : peint les deux vues (rien si les images ne sont pas encore là). */

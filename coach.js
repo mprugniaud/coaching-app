@@ -651,6 +651,7 @@ const ACTIONS_COACH = {
   "coach-eleve": (d) => { etat.coachEleve = d.id; etat.musclesHeures = 0; etat.muscleSel = 0; if (d.onglet) etat.ficheOnglet = d.onglet; naviguer("coachFiche"); },
   "fiche-onglet": (d) => { etat.ficheOnglet = d.k; rendre(); },
   "muscle": (d) => { etat.muscleSel = Number(d.g); majMuscles(); },
+  "muscles-aide": () => { etat.musclesAide = !etat.musclesAide; rendre(); },
   "coach-carte": (d) => coachOuvrirCarte(d.id, false),
   "coach-traiter": (d) => {
     if (d.retour) history.back();
