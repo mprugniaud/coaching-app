@@ -70,9 +70,10 @@ function fatigueMuscles(m, t) {
       const age = (t - quand) / 3600000, reste = Math.pow(0.5, age / T);
       res[g].somme += u * reste;
       res[g].termes.push({ t: quand, u, T });
-      res[g].apports.push({ quand, jour: jourMuscle(quand) + " · " + titre, lignes: lignes[g] || [],
-        bilan: virgule(parMuscle[g], 1) + " séries dures = " + virgule(u, 2) + " u · il en reste " + Math.round(reste * 100) +
-               " % (" + Math.round(age) + " h, demi-vie " + Math.round(T) + " h" + (nouveaux[g] ? ", exo nouveau" : "") + ") = " + virgule(u * reste, 2) });
+      // Bilan court : les séries de la séance sont déjà sur les lignes au-dessus, inutile de les redire.
+      res[g].apports.push({ quand, val: u * reste, jour: jourMuscle(quand) + " · " + titre, lignes: lignes[g] || [],
+        bilan: virgule(u, 2) + " u · il en reste " + Math.round(reste * 100) + " % après " + dureeCourte(age) +
+               " (demi-vie " + Math.round(T) + " h" + (nouveaux[g] ? ", exo nouveau" : "") + ") = " + virgule(u * reste, 2) });
     });
   };
   (m.s || []).forEach((x) => {
@@ -258,14 +259,21 @@ function musclesDynamique(e) {
     return l.length ? `<h3 class="muscles-titre">${titre}</h3><div class="liste">${l.map(ligne).join("")}</div>` : "";
   }).join("");
   const prets = ordre.filter((x) => res[x].etat === 0).map((x) => NOMS_MUSCLES[x].toLowerCase());
-  const termes = r.apports.map((a) => a.bilan.split("= ").pop());
+  // Séances qui ne pèsent presque plus rien (< APPORT_NEGLIGEABLE) : une seule ligne en bas, pas
+  // le détail (« il en reste 0 % = 0,00 » n'apprend rien au coach et noie celles qui comptent).
+  const utiles = r.apports.filter((a) => a.val >= APPORT_NEGLIGEABLE);
+  const vieux = r.apports.filter((a) => a.val < APPORT_NEGLIGEABLE);
+  const resteVieux = vieux.reduce((s, a) => s + a.val, 0);
+  const termes = utiles.map((a) => virgule(a.val, 2)).concat(vieux.length ? [virgule(resteVieux, 2) + " (anciennes)"] : []);
   const detail = `<div class="muscle-detail">
       <div class="row between"><b style="font-size:20px">${esc(NOMS_MUSCLES[g].toUpperCase())}</b>
         <span class="badge" style="background:${COULEURS_ETAT[r.etat]};color:${r.etat === 2 ? "#17213a" : "#fff"}">${ETATS_MUSCLE[r.etat]} · ${virgule(r.score, 2)}</span></div>
       <p class="sm">${r.pretDans ? "Prêt (score sous 0,25) dans " + dureeCourte(r.pretDans) + ", vers " + quandMuscle(t + r.pretDans * 3600000) + ", sans nouvelle séance." : "Prêt : peut être retravaillé."}</p>
-      ${r.apports.length ? r.apports.map((a) => `<div class="muscle-apport"><p class="xs" style="font-weight:700">${esc(a.jour)}</p>
-        ${a.lignes.map((l) => `<p class="xs">${esc(l)}</p>`).join("")}<p class="xs accent-txt">${esc(a.bilan)}</p></div>`).join("")
-        : `<p class="xs muted">Pas travaillé ces 14 derniers jours.</p>`}
+      ${utiles.map((a) => `<div class="muscle-apport"><p class="xs" style="font-weight:700">${esc(a.jour)}</p>
+        ${a.lignes.map((l) => `<p class="xs">${esc(l)}</p>`).join("")}<p class="xs accent-txt">${esc(a.bilan)}</p></div>`).join("")}
+      ${vieux.length ? `<div class="muscle-apport"><p class="xs muted">${vieux.length === 1 ? "1 séance plus ancienne" : vieux.length + " séances plus anciennes"}
+        (${vieux.map((a) => esc(a.jour.split(" · ")[0].split(" ").pop() + " " + a.jour.split(" · ")[1])).join(", ")}) : presque effacée${vieux.length > 1 ? "s" : ""}, ${virgule(resteVieux, 2)} en tout.</p></div>` : ""}
+      ${!r.apports.length ? `<p class="xs muted">Pas travaillé ces 14 derniers jours.</p>` : ""}
       ${r.apports.length ? `<p class="xs muted">Somme : ${termes.join(" + ")} = ${virgule(r.somme, 2)} → score = 1 − e^(−${virgule(r.somme, 2)}) = ${virgule(r.score, 2)}.</p>` : ""}
     </div>`;
   const { etiq } = etiquettesCorps(res, etat.muscleSel);
@@ -279,6 +287,8 @@ function musclesDynamique(e) {
  * Zones et courbe en SVG étiré (preserveAspectRatio="none") ; jours en HTML pour ne pas déformer le texte.
  */
 const COURBE_HEURES = 120;
+// En dessous, une séance ne pèse plus rien de visible sur le score (2 centièmes) : regroupée en une ligne.
+const APPORT_NEGLIGEABLE = 0.02;
 function courbeMuscle(e) {
   const m = e && e.muscles;
   if (!m || !etat.muscleSel) return "";
