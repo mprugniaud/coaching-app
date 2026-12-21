@@ -77,6 +77,7 @@ const ICONES = {
   gauche: '<path d="m15 18-6-6 6-6"/>',
   droite: '<path d="m9 18 6-6-6-6"/>',
   bas: '<path d="m6 9 6 6 6-6"/>',
+  haut: '<path d="m6 15 6-6 6 6"/>',
   plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
   moins: '<path d="M5 12h14"/>',
   plusieurs: '<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
@@ -928,7 +929,7 @@ function nouvelleSeance(s, onglet) {
     });
   });
   return {
-    v: VERSION_SEANCE, ref: s.ref, titre: s.titre, type: s.type, onglet: onglet,
+    v: VERSION_SEANCE, ref: s.ref, titre: s.titre, type: s.type, onglet: onglet, message: messageSeance(s),
     debut: Date.now(), exos: exos, etapes: etapesDe(exos), etape: 0, repos: null, rpePied: null
   };
 }
@@ -1032,13 +1033,71 @@ function commencer(ref) {
   if (etat.seance && etat.seance.ref !== ref && !confirm("Une autre séance est en cours. L'abandonner ?")) return;
   if ((seanceFaite(t.seance) || etat.historique[ref]) &&
       !confirm("Cette séance est déjà faite. La refaire ? Les nouveaux RPE remplaceront les anciens dans ta feuille.")) return;
+  // Message de Félix pas encore lu : on le montre d'abord, en plein écran.
+  if (messageSeance(t.seance) && !messageLu(t.seance)) {
+    etat.avant = ref;
+    naviguer("avant");
+    return;
+  }
+  demarrerSeance(t);
+}
+
+/** Lance vraiment la séance (après les questions de commencer et le message de Félix). */
+function demarrerSeance(t, remplacer) {
+  const ref = t.seance.ref;
   etat.seance = nouvelleSeance(t.seance, t.semaine.onglet);
   etat.commentaires = {};
   sauver();
   activerSon();
   preparerSons().then(() => jouerSon("debut"));
-  naviguer("seance");
+  // Depuis « Avant de commencer » : la séance prend sa place (retour = accueil).
+  if (remplacer) allerA("seance"); else naviguer("seance");
   if (etat.enLigne) preparerHorsLigne(ref, [ref], true);
+}
+
+/**
+ * Message de Félix pour une séance : la ligne « Message pour l'élève » sous les
+ * en-têtes du tableau (CoachLib, seanceApp_). "" s'il n'y en a pas, ou pour un
+ * programme gardé d'avant la v1.25.0.
+ */
+function messageSeance(s) {
+  return s && typeof s.message === "string" ? s.message.trim() : "";
+}
+
+/**
+ * Message déjà lu (bouton « C'est lu, on y va ») : retenu par séance avec son
+ * texte, pour le remontrer si Félix le change. Stockage perdu = remontré, sans gravité.
+ */
+function messageLu(s) {
+  try { return localStorage.getItem("message-lu-" + s.ref) === messageSeance(s); } catch (e) { return false; }
+}
+function marquerMessageLu(s) {
+  try { localStorage.setItem("message-lu-" + s.ref, messageSeance(s)); } catch (e) {}
+}
+
+/** Le message de Félix en encadré : `apercu` (2 lignes, accueil), `bande` (séance, une ligne qui s'ouvre) ou en entier. */
+function motFelix(texte, forme, attrs) {
+  if (!texte) return "";
+  const titre = forme === "bande" ? "Félix : " : "Message de Félix";
+  if (forme === "bande") {
+    return `<button class="mot-felix bande ${etat.messageOuvert ? "ouvert" : ""}" data-a="mot-felix" aria-expanded="${etat.messageOuvert ? "true" : "false"}">${ic("bulle", "sm")}
+      <span class="texte grow"><b>${titre}</b>${esc(texte)}</span>${ic(etat.messageOuvert ? "haut" : "bas", "sm")}</button>`;
+  }
+  const tag = attrs ? "button" : "div";
+  return `<${tag} class="mot-felix ${forme || ""}" ${attrs || ""}>${ic("bulle", "sm")}
+    <span class="grow"><b class="sm">${titre}</b><span class="texte sm">${esc(texte)}</span>${forme === "apercu" ? `<span class="sm lire">Lire</span>` : ""}</span></${tag}>`;
+}
+
+/** « Avant de commencer » : le message de Félix en grand, une fois par séance. */
+function vueAvant() {
+  const t = trouverSeance(etat.avant);
+  const texte = t && messageSeance(t.seance);
+  if (!texte) return vueAccueil();
+  return `<button class="back" data-a="retour">${ic("gauche", "sm")}Retour</button>
+    <p class="xs sur-titre">Avant de commencer · ${esc(t.seance.titre)}</p>
+    <h1>Le mot de Félix</h1>
+    <div class="mot-felix grand">${ic("bulle", "lg")}<p class="texte">${esc(texte)}</p><p class="sm muted signe">Félix, ton coach</p></div>
+    <div class="pied"><button class="btn lg" data-a="message-lu" data-ref="${esc(t.seance.ref)}">C'est lu, on y va</button></div>`;
 }
 
 function libererVideos() {
@@ -1681,7 +1740,7 @@ async function garderEcran(actif) {
 function rendre() {
   const vues = { config: vueConfig, accueil: vueAccueil, semaine: vueSemaine, apercu: vueApercu, apercuExo: vueApercuExo,
                  charge: vueCharge, declarer: vueDeclarer, programmee: vueProgrammee, aideCharge: vueAideCharge,
-                 seance: vueSeance, recap: vueRecap, reglages: vueReglages };
+                 seance: vueSeance, recap: vueRecap, reglages: vueReglages, avant: vueAvant };
   // App de Félix : seulement ses écrans (un « retour » vers une vue élève ramène aux élèves).
   if (etat.config && etat.config.coach) {
     if (!VUES_COACH[etat.vue]) etat.vue = "coachEleves";
@@ -1898,6 +1957,7 @@ function carteProchaine() {
       <div class="grow"><h2 class="hero-titre" style="margin:0">${esc(s.titre)}</h2>
         <p class="sm muted">${s.type === "course" ? "Course" : "Salle"} · ${s.exos.length} exos · ${series} séries</p></div></div>
     ${passee ? `<p class="xs muted" style="margin:12px 0 0">Le programme de cette semaine n'est pas encore arrivé : tu peux encore faire celle-ci.</p>` : ""}
+    ${motFelix(messageSeance(s), "apercu", `data-a="ouvrir" data-ref="${esc(s.ref)}" style="margin-top:12px"`)}
     <p class="xs muted row" style="margin:12px 0 0">${videos}</p>
     <div class="row" style="margin-top:14px">
       <button class="btn lg grow hero-btn" data-a="commencer" data-ref="${esc(s.ref)}">Commencer</button>
@@ -2043,6 +2103,7 @@ function vueApercu() {
     <div class="stats"><div><b>${s.exos.length}</b><span>exercices</span></div><div><b>${series}</b><span>séries</span></div>
       <div><b class="tnum">${v.ici}/${v.total}</b><span>vidéos</span></div></div>
     ${barreVideos(s, v)}
+    ${motFelix(messageSeance(s), "", "")}
     ${faite && !encours ? `<h2 class="row">${ic("historique", "sm")}Ce que tu as fait</h2>` : ""}
     <div class="liste">${liste}${pied}</div>
     ${corrigeable ? `<p class="xs subtle mt">Touche un RPE pour le corriger : ta feuille et ta charge suivront.</p>` : ""}
@@ -2097,6 +2158,7 @@ function vueSeance() {
     <button class="frise" data-a="programme" aria-label="Exercice ${S.etape + 1} sur ${S.etapes.length}, voir la séance">
       <span class="segments">${S.etapes.map((e, n) => `<span class="${n === S.etape ? "en-cours" : e.every((k) => exoTermine(S.exos[k])) ? "fait" : ""}"></span>`).join("")}</span>
       <span class="sm tnum">${S.etape + 1}/${S.etapes.length}</span>${ic("bas", "sm")}</button>
+    ${motFelix(S.message, "bande")}
     <div class="etape">${superset ? ` <span class="badge accent">${etape.length === 2 ? "Superset" : "Circuit"} · récup après le tour</span>` : ""}</div>
     ${etape.map((i, k) => carteExo(S.exos[i], i, superset ? String.fromCharCode(65 + k) : "")).join("")}
     <div class="pied">
@@ -3130,6 +3192,13 @@ const actions = {
     if (etat.sons) { activerSon(); preparerSons().then(() => jouerSon("exo")); }   // un aperçu
   },
   "commencer": (d) => commencer(d.ref),
+  "message-lu": (d) => {
+    const t = trouverSeance(d.ref);
+    if (!t) return allerA("accueil");
+    marquerMessageLu(t.seance);
+    demarrerSeance(t, true);
+  },
+  "mot-felix": () => { etat.messageOuvert = !etat.messageOuvert; rendre(); },
   "reprendre": () => {
     finirPause(true);                // « Reprendre la séance » de l'accueil vaut fin de pause
     activerSon();

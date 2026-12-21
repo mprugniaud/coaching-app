@@ -26,6 +26,7 @@ const PROGRAMME_DEMO = {
       sheetId: 4,
       seances: [{
         ref: "bloc-4-2-3", titre: "Séance 1", type: "salle", rpePied: "",
+        message: "Sur cette séance il va y avoir des charges que tu vas devoir augmenter si c'est trop facile, pour qu'on trouve la charge où il te reste 2-3 reps en réserve.",
         exos: [
           echauffement(exoDemo(3, "Knee to wall", "PDC", "8/côté", 1, "-", 0, "Talon au sol, amplitude contrôlée", "g3")),
           echauffement(exoDemo(4, "Shin Box lift", "PDC", "6/côté", 1, "-", 0, "Rotation de hanche contrôlée", "g3")),
