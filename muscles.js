@@ -10,7 +10,7 @@
  * alignés, tests/test_coach.js les compare.
  *
  * Modèle (inspiré d'openGym, réglé d'après les études de récupération) :
- *   séries dures = séries × poids de l'effort (RPE ≤ 4 → 0,3 ; 7 à 9 → 1 ; 10 → 1,3) ;
+ *   séries dures = séries faites × poids de l'effort (RPE ≤ 4 → 0,3 ; 7 à 9 → 1 ; 10 → 1,3) ;
  *   muscle principal 100 %, secondaire 50 % ; sport : une série par 15 min ;
  *   par séance et par muscle : min(séries, 12) / 8 ; chaque séance s'efface avec
  *   une demi-vie de 24 h (bras, épaules, gainage), 30 h (pectoraux, dos, trapèzes)
@@ -54,6 +54,28 @@ function dureeCourte(h) {
   return [j ? j + " j" : "", r ? r + " h" : ""].filter(Boolean).join(" ");
 }
 
+const kilos = (n) => String(Math.round(n)).replace(/\B(?=(\d{3})+$)/g, "\u202f") + " kg";
+
+/**
+ * Total d'un muscle sur les séances reçues (14 derniers jours), demandé par Félix le 2026-12-22 :
+ * séries faites, kilos soulevés (séries × reps × charge) et RPE moyen (pondéré par les séries).
+ * Exos où le muscle est principal ; les séries en secondaire sont comptées à part. Pour lire,
+ * pas pour calculer : les kilos n'entrent pas dans le score de fatigue.
+ * @return {{series, kg, sansKg (exos sans kilos calculables), exos, rpe, secondaires, sports (min)}}
+ */
+function totauxMuscle(m, g) {
+  const r = { series: 0, kg: 0, sansKg: 0, exos: 0, rpe: 0, secondaires: 0, sports: 0 };
+  (m.s || []).forEach((x) => x[3].forEach((e) => {
+    if (groupesDe(e[4]).includes(g)) r.secondaires += e[1];
+    if (!groupesDe(e[3]).includes(g)) return;
+    r.exos++; r.series += e[1]; r.rpe += e[1] * e[2];
+    if (typeof e[6] === "number") r.kg += e[6]; else r.sansKg++;
+  }));
+  (m.sp || []).forEach((x) => { if ((x[4] || {})[g]) r.sports += x[2]; });
+  r.rpe = r.series ? r.rpe / r.series : 0;
+  return r;
+}
+
 /**
  * Fatigue de chaque muscle au temps t (ms).
  * @param {{s: Array, sp: Array}} m  données du Pilotage (musclesPourApp_)
@@ -87,7 +109,7 @@ function fatigueMuscles(m, t) {
           if (e[2] >= 10) notes.push("échec × " + virgule(FATIGUE.echec, 1));
           if (part < 1) notes.push("secondaire " + Math.round(part * 100) + " %");
           if (e[5]) { nouveaux[g] = true; notes.push("exo nouveau"); }
-          (lignes[g] = lignes[g] || []).push(e[0] + " · " + e[1] + " série" + (e[1] > 1 ? "s" : "") + " · RPE " + fmtNum(e[2]) +
+          (lignes[g] = lignes[g] || []).push(e[0] + " · " + e[1] + " série" + (e[1] > 1 ? "s" : "") + (e[6] ? " · " + kilos(e[6]) : "") + " · RPE " + fmtNum(e[2]) +
             " → " + virgule(v, 1) + (notes.length ? " (" + notes.join(", ") + ")" : ""));
         });
       });
@@ -239,6 +261,20 @@ function etiquettesCorps(res, sel, largeur) {
   return { etiq, traits };
 }
 
+/** Total du muscle choisi, en haut de son détail. Ne dépend pas du curseur : c'est du passé. */
+function blocTotaux(m, g) {
+  const r = totauxMuscle(m, g);
+  if (!r.series && !r.secondaires && !r.sports) return "";
+  const case_ = (v, nom) => `<div><b class="tnum">${v}</b><span class="xs muted">${nom}</span></div>`;
+  const notes = [];
+  if (r.secondaires) notes.push((r.series ? "+ " : "") + r.secondaires + " série" + (r.secondaires > 1 ? "s" : "") + " en muscle secondaire");
+  if (r.sports) notes.push((r.series || r.secondaires ? "+ " : "") + r.sports + " min de sport");
+  if (r.series && r.sansKg) notes.push(r.sansKg === r.exos ? "exos sans charge chiffrée" : "charge inconnue pour " + r.sansKg + " exo" + (r.sansKg > 1 ? "s" : "") + " sur " + r.exos);
+  return `<div class="muscle-total"><p class="xs muted">Ces 14 derniers jours</p>
+    ${r.series ? `<div class="muscle-chiffres">${case_(r.series, "série" + (r.series > 1 ? "s" : ""))}${case_(r.sansKg === r.exos ? "–" : kilos(r.kg), "soulevés")}${case_(virgule(r.rpe, 1), "RPE moyen")}</div>` : ""}
+    ${notes.length ? `<p class="xs muted">${notes.join(" · ")}</p>` : ""}</div>`;
+}
+
 /** Partie qui change avec le curseur ou le muscle choisi (le curseur, lui, n'est pas redessiné pendant qu'on le tire). */
 function musclesDynamique(e) {
   const m = e.muscles, h = etat.musclesHeures || 0, t = Date.now() + h * 3600000;
@@ -269,6 +305,7 @@ function musclesDynamique(e) {
       <div class="row between"><b style="font-size:20px">${esc(NOMS_MUSCLES[g].toUpperCase())}</b>
         <span class="badge" style="background:${COULEURS_ETAT[r.etat]};color:${r.etat === 2 ? "#17213a" : "#fff"}">${ETATS_MUSCLE[r.etat]} · ${virgule(r.score, 2)}</span></div>
       <p class="sm">${r.pretDans ? "Prêt (score sous 0,25) dans " + dureeCourte(r.pretDans) + ", vers " + quandMuscle(t + r.pretDans * 3600000) + ", sans nouvelle séance." : "Prêt : peut être retravaillé."}</p>
+      ${blocTotaux(m, g)}
       ${utiles.map((a) => `<div class="muscle-apport"><p class="xs" style="font-weight:700">${esc(a.jour)}</p>
         ${a.lignes.map((l) => `<p class="xs">${esc(l)}</p>`).join("")}<p class="xs accent-txt">${esc(a.bilan)}</p></div>`).join("")}
       ${vieux.length ? `<div class="muscle-apport"><p class="xs muted">${vieux.length === 1 ? "1 séance plus ancienne" : vieux.length + " séances plus anciennes"}
@@ -281,12 +318,12 @@ function musclesDynamique(e) {
 }
 
 /**
- * Courbe du muscle choisi sur les 5 jours à venir, juste au-dessus du curseur (même largeur) :
+ * Courbe du muscle choisi sur les 7 jours à venir (5 avant le 2026-12-22, demande de Félix), juste au-dessus du curseur (même largeur) :
  * on voit le score redescendre à travers les zones fatigué / récupère / prêt, la ligne orange
  * suit le curseur. Sans nouvelle séance (ce qui est prévu n'est pas compté).
  * Zones et courbe en SVG étiré (preserveAspectRatio="none") ; jours en HTML pour ne pas déformer le texte.
  */
-const COURBE_HEURES = 120;
+const COURBE_HEURES = 168;   // aussi le bout du curseur « Voir dans »
 // En dessous, une séance ne pèse plus rien de visible sur le score (2 centièmes) : regroupée en une ligne.
 const APPORT_NEGLIGEABLE = 0.02;
 function courbeMuscle(e) {
@@ -301,14 +338,14 @@ function courbeMuscle(e) {
   const hc = etat.musclesHeures || 0, sc = score(hc);
   // Minuits et noms des jours (au milieu de chaque journée visible)
   const debut = new Date(maintenant), lignes = [], jours = [];
-  for (let j = 0; j <= 6; j++) {
+  for (let j = 0; j <= COURBE_HEURES / 24 + 1; j++) {
     const minuit = new Date(debut.getFullYear(), debut.getMonth(), debut.getDate() + j).getTime();
     const hm = (minuit - maintenant) / 3600000, hs = hm + 24;
     if (hm > 0 && hm < COURBE_HEURES) lignes.push(`<line x1="${x(hm)}" x2="${x(hm)}" y1="0" y2="${H}" class="c-minuit"/>`);
     const a = Math.max(hm, 0), b = Math.min(hs, COURBE_HEURES);
     if (b - a >= 9) jours.push(`<span style="left:${x((a + b) / 2)}%">${j === 0 ? "auj." : new Date(minuit).toLocaleDateString("fr-FR", { weekday: "short" })}</span>`);
   }
-  return `<div class="courbe-titre xs"><span>${esc(NOMS_MUSCLES[g])} dans les 5 jours</span><span>sans nouvelle séance</span></div>
+  return `<div class="courbe-titre xs"><span>${esc(NOMS_MUSCLES[g])} dans les ${COURBE_HEURES / 24} jours</span><span>sans nouvelle séance</span></div>
     <div class="courbe-zone"><svg viewBox="0 0 100 ${H}" preserveAspectRatio="none" aria-hidden="true">
       <rect x="0" y="0" width="100" height="${y(FATIGUE.fatigue)}" class="c-fatigue"/>
       <rect x="0" y="${y(FATIGUE.fatigue)}" width="100" height="${(y(FATIGUE.pret) - y(FATIGUE.fatigue)).toFixed(1)}" class="c-recupere"/>
@@ -344,7 +381,7 @@ function blocMuscles(e) {
     ${corps}
     <label class="row between xs" for="muscles-heures" style="margin-top:10px"><span>Voir dans</span><b id="muscles-dans">${h ? "+ " + dureeCourte(h) + " (" + quandMuscle(Date.now() + h * 3600000) + ")" : "maintenant"}</b></label>
     <div id="muscles-courbe">${courbeMuscle(e)}</div>
-    <input id="muscles-heures" type="range" min="0" max="120" step="6" value="${h}" data-in="muscles-heures">
+    <input id="muscles-heures" type="range" min="0" max="${COURBE_HEURES}" step="6" value="${h}" data-in="muscles-heures">
     <div class="row muscles-legende xs"><span><i style="background:#3b3f47"></i>Prêt</span><span><i style="background:#8a4a28"></i>Récupère</span><span><i style="background:#f07a26"></i>Fatigué</span></div>
     ${m.sansMuscles ? `<p class="xs" style="color:#c9ccd3">${m.sansMuscles} exo${m.sansMuscles > 1 ? "s" : ""} sans muscles au glossaire (colonne Muscles) : pas comptés.</p>` : ""}
     </div><div id="muscles-liste">${dyn.liste}</div>`;
@@ -358,11 +395,12 @@ function aideMuscles() {
   const dv = (g) => DEMI_VIE_MUSCLES[g] + " h";
   return `<div class="muscles-aide">
     <p><b>Ce que ça montre.</b> Une estimation de la fatigue de chaque muscle, d'après les séances de ces 14 derniers jours. À croiser avec ce que l'élève ressent.</p>
-    <p><b>Ce qui fatigue.</b> Chaque exo fatigue ses muscles : plus il y a de séries et plus le RPE est haut, plus ça compte (RPE 4 ou moins : presque rien, échec : un peu plus). Un muscle secondaire compte à moitié. Matchs, courses et autres sports comptent aussi, selon leur durée et leur RPE.</p>
+    <p><b>Ce qui fatigue.</b> Chaque exo fatigue ses muscles : plus il y a de séries faites et plus le RPE est haut, plus ça compte (RPE 4 ou moins : presque rien, échec : un peu plus). Un muscle secondaire compte à moitié. Matchs, courses et autres sports comptent aussi, selon leur durée et leur RPE.</p>
     <p><b>La récupération.</b> La fatigue baisse de moitié en ${dv("biceps")} pour les bras, épaules et abdos, ${dv("pectoraux")} pour les pecs, le dos et les trapèzes, ${dv("quadriceps")} pour les jambes et les lombaires. Un exo nouveau pour l'élève (pas fait depuis 3 semaines) récupère 1,5 fois plus lentement : courbatures.</p>
     <p><b>Le score</b>, de 0 à 1 : <span class="aide-etat" style="background:#3b3f47">prêt</span> sous ${virgule(FATIGUE.pret, 2)}, <span class="aide-etat" style="background:#8a4a28">récupère</span> jusqu'à ${virgule(FATIGUE.fatigue, 1)}, <span class="aide-etat" style="background:#f07a26;color:#17213a">fatigué</span> au-dessus.</p>
     <p><b>Toucher un muscle</b> (sur le corps ou dans la liste) : son détail en bas, séance par séance.</p>
-    <p><b>Le curseur « Voir dans »</b> avance le temps, jusqu'à 5 jours, comme si l'élève ne faisait plus rien : pour voir quand il sera prêt. La courbe au-dessus suit le muscle choisi.</p>
+    <p><b>Les kilos soulevés</b> (séries × reps × charge) sont là pour information, ils ne changent pas le score. « /côté » et « /main » comptent double. La barre et le poids du corps ne sont pas comptés quand leur poids n'est pas écrit.</p>
+    <p><b>Le curseur « Voir dans »</b> avance le temps, jusqu'à ${COURBE_HEURES / 24} jours, comme si l'élève ne faisait plus rien : pour voir quand il sera prêt. La courbe au-dessus suit le muscle choisi.</p>
     <p><b>Pas comptés :</b> les exos sans muscles dans le glossaire (colonne E) et ceux sans RPE.</p>
   </div>`;
 }
