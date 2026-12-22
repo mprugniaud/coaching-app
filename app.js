@@ -278,16 +278,42 @@ function fmtReps(x, n) {
 
 /* ============================== DÉMARRAGE ================================ */
 
+let swInscrit = null, derniereMaj = 0, majPrete = false;
+
+/** Retour sur l'app : nouvelle version ? (5 min au plus souvent) */
+function chercherMaj() {
+  if (majPrete) { rechargerSiPret(); return; }
+  if (!swInscrit || Date.now() - derniereMaj < 5 * 60000) return;
+  derniereMaj = Date.now();
+  swInscrit.update().catch(() => {});     // hors réseau : tant pis
+}
+
+/** Recharge sur la nouvelle version, sauf séance en cours à l'écran, saisie, menu, tournage ou vidéo qui joue. */
+function rechargerSiPret() {
+  const a = document.activeElement;
+  const saisie = a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName);
+  const video = [...document.querySelectorAll("video")].some((v) => !v.paused);
+  if (!majPrete || saisie || video || etat.tournage || etat.menu !== null || etat.form ||
+      etat.vue === "seance" || etat.vue === "recap") return;
+  location.reload();
+}
+
 async function demarrer() {
   sonsMelanges();   // avant le moindre son de la page
   if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("sw.js").catch(() => {});
+    navigator.serviceWorker.register("sw.js").then((r) => { swInscrit = r; derniereMaj = Date.now(); }).catch(() => {});
     // Une nouvelle version vient de s'installer : on recharge pour l'afficher,
-    // sauf en pleine séance (ce sera à la prochaine ouverture).
-    const avaitUnSW = !!navigator.serviceWorker.controller;
+    // sauf si ça couperait quelque chose (ce sera au prochain retour sur l'app).
+    let avaitUnSW = !!navigator.serviceWorker.controller;
     navigator.serviceWorker.addEventListener("controllerchange", () => {
-      if (avaitUnSW && etat.vue !== "seance" && etat.vue !== "recap") location.reload();
+      if (!avaitUnSW) { avaitUnSW = true; return; }   // toute 1re installation : rien de neuf à montrer
+      majPrete = true;
+      rechargerSiPret();
     });
+    // Un onglet laissé ouvert ne cherche jamais de nouvelle version tout seul : Félix regardait
+    // encore la v1.25 une heure après la v1.26 (2026-12-22). « focus » : fenêtre de Safari sur Mac.
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") chercherMaj(); });
+    window.addEventListener("focus", chercherMaj);
     navigator.serviceWorker.addEventListener("message", (e) => {
       // Le service worker a vidé la file (Background Sync) : la page n'en sait
       // rien sinon, et la charge affichée resterait l'ancienne.
@@ -319,7 +345,7 @@ async function demarrer() {
   protegerStockage();
 
   if (!etat.config) etat.vue = "config";
-  else if (etat.seance) etat.vue = "seance";
+  else if (etat.seance) { etat.vue = "seance"; verifierOubli(); }
   history.replaceState({ vue: etat.vue }, "");
   rendre();
 
@@ -500,6 +526,7 @@ window.addEventListener("online", () => { etat.enLigne = true; synchroniser(); r
 window.addEventListener("offline", () => { etat.enLigne = false; rendreStatut(); });
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible") return;
+  verifierOubli();
   synchroniser();
   if (etat.vue === "seance") garderEcran(!(etat.seance && etat.seance.pauseDebut));
 });
@@ -510,6 +537,8 @@ window.addEventListener("popstate", (e) => {
   if (etat.menu !== null) { if (etat.menu.video) oublierVideoChoisie(); etat.menu = null; rendre(); return; }
   const vue = (e.state && e.state.vue) || "accueil";
   if (etat.vue === "seance" && vue !== "recap" && vue !== "seance") sortirSeance();
+  // Retour du récap à la séance : le temps repart (figé depuis « Terminer »).
+  if (vue === "seance" && etat.vue === "recap" && etat.seance && !etat.seance.oubli) finirPause(true);
   etat.vue = vue === "seance" && !etat.seance ? "accueil" : vue;
   rendre();
 });
@@ -534,6 +563,7 @@ function allerA(vue) {
 
 /** Chaque seconde : chrono de la séance, sans tout redessiner. */
 function tic() {
+  verifierOubli();
   const el = document.getElementById("chrono");
   if (el && etat.seance) el.textContent = mmss(Math.floor(tempsSeanceMs(etat.seance, Date.now()) / 1000));
 }
@@ -930,7 +960,7 @@ function nouvelleSeance(s, onglet) {
   });
   return {
     v: VERSION_SEANCE, ref: s.ref, titre: s.titre, type: s.type, onglet: onglet, message: messageSeance(s),
-    debut: Date.now(), exos: exos, etapes: etapesDe(exos), etape: 0, repos: null, rpePied: null
+    debut: Date.now(), activite: Date.now(), exos: exos, etapes: etapesDe(exos), etape: 0, repos: null, rpePied: null
   };
 }
 
@@ -1436,6 +1466,7 @@ function terminerChrono(aZero) {
   clearInterval(minuteurRepos);
   couperDecompte();
   S.chrono = null;
+  S.activite = Math.max(S.activite || 0, aZero ? Math.min(Date.now(), C.fin) : Date.now());
   if (aZero) signalFin(false);
   S.exos[C.i].sets[C.s].fait = true;
   const k = S.etapes.findIndex((e) => e.includes(C.i));
@@ -1489,11 +1520,12 @@ function tempsSeanceMs(S, maintenant) {
  * Pause de la séance : chrono de la séance, récup et chrono d'une série en temps
  * figés (leur reste est gardé), vidéos arrêtées, écran libre de s'éteindre.
  * Sauvée avec la séance : elle tient si l'app est fermée.
+ * @param {number=} depuis  début de la pause, maintenant par défaut (séance oubliée : dans le passé)
  */
-function mettreEnPause() {
+function mettreEnPause(depuis) {
   const S = etat.seance;
   if (!S || S.pauseDebut) return;
-  const t = Date.now();
+  const t = depuis || Date.now();
   S.pauseDebut = t;
   clearInterval(minuteurRepos);
   couperDecompte();
@@ -1516,6 +1548,8 @@ function finirPause(relancer) {
   const t = Date.now();
   S.pauses = (S.pauses || 0) + Math.max(0, t - S.pauseDebut);
   S.pauseDebut = null;
+  S.oubli = false;
+  S.activite = t;
   if (S.repos && S.repos.reste !== undefined) {
     if (relancer) S.repos.fin = t + S.repos.reste;
     delete S.repos.reste;
@@ -1527,7 +1561,60 @@ function finirPause(relancer) {
   sauver();
 }
 
-/** Écran de pause : couvre la séance, un seul bouton pour repartir. */
+/* Séance oubliée (Félix, 2026-12-22) : sans action depuis plus de 10 min, elle s'arrête à la
+   dernière. Sinon la durée, donc la charge (durée × RPE), gonfle jusqu'à « Enregistrer ». */
+const OUBLI_MS = 10 * 60000;
+
+/** Durée (ms) d'une série en temps : « 18 min », « 30 s/côté », « 4 min + 1 min ». 0 sinon. */
+function dureeEffortMs(x) {
+  const p = x.repsPrevues;
+  if (!p || !p.unite) return 0;
+  const ms = (n, u) => n * (u === "min" ? 60000 : u === "s" ? 1000 : 0);
+  return (ms(p.n, p.unite) + (p.puis ? ms(p.puis.n, p.puis.unite) : 0)) * (p.cote ? 2 : 1);
+}
+
+/**
+ * Heure (ms) où une séance oubliée s'est arrêtée, null si elle ne l'est pas.
+ * Une récup ou un chrono compte comme de l'activité jusqu'à sa fin prévue. Un exo en
+ * temps pas encore fait (« vélo 18 min », sans lancer le chrono) rallonge le délai
+ * d'autant. Course : jamais, on peut courir 40 min sans toucher l'écran.
+ */
+function finOubliee(S, maintenant) {
+  if (S.type === "course" || S.pauseDebut || !S.activite) return null;
+  let t = S.activite;
+  if (S.repos) t = Math.max(t, S.repos.fin);
+  const C = S.chrono;
+  if (C && C.phase !== "reps" && C.pause === undefined) {
+    const passage = (C.duree + (C.puis && C.puis.unite ? C.puis.n * (C.puis.unite === "min" ? 60 : 1) : 0)) * 1000;
+    t = Math.max(t, C.fin + (C.phase === "prepa" ? passage : 0) + (C.nbCotes - 1 - C.cote) * passage);
+  }
+  const enCours = (S.etapes[S.etape] || []).map((k) => S.exos[k]).filter((x) => !exoTermine(x));
+  const delai = OUBLI_MS + Math.max(0, ...enCours.map(dureeEffortMs));
+  return maintenant - t > delai ? t : null;
+}
+
+/** Séance oubliée : en pause depuis la dernière action, l'écran propose de terminer ou de reprendre. */
+function verifierOubli() {
+  const S = etat.seance;
+  if (!S || S.pauseDebut) return false;
+  if (!S.activite) { S.activite = Date.now(); sauver(); return false; }   // commencée avant la v1.27.0
+  const t = finOubliee(S, Date.now());
+  if (t === null) return false;
+  S.oubli = true;
+  if (S.repos) S.repos = null;            // finie depuis longtemps
+  mettreEnPause(t);
+  if (etat.vue === "seance") rendre();
+  return true;
+}
+
+/** « 18:42 », « 21/12 à 18:42 » si ce n'est pas aujourd'hui. */
+function heureTexte(t) {
+  const d = new Date(t), h = d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+  return d.toDateString() === new Date().toDateString() ? h
+    : d.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit" }) + " à " + h;
+}
+
+/** Écran de pause : couvre la séance, un seul bouton pour repartir (deux si la séance a été oubliée). */
 function afficherPause() {
   const S = etat.seance;
   const visible = etat.vue === "seance";
@@ -1536,6 +1623,15 @@ function afficherPause() {
   $repos.classList.remove("fini");
   document.body.classList.toggle("avec-repos", visible);
   if (!visible) return;
+  if (S.oubli) {
+    clearInterval(minuteurRepos);
+    $repos.innerHTML = `
+      <div class="xs subtle" style="font-weight:600;letter-spacing:.06em;text-transform:uppercase">Séance arrêtée à ${heureTexte(S.pauseDebut)}</div>
+      <div class="temps-pause tnum">${mmss(Math.floor(tempsSeanceMs(S, Date.now()) / 1000))}</div>
+      <div class="suivant">Tu n'as plus rien noté après. Si tu avais fini, termine&nbsp;: la durée s'arrête là. Si tu reprends, ce temps compte comme une pause.</div>
+      <div class="row"><button class="btn lg outline" data-a="pause-fin">Reprendre</button><button class="btn lg" data-a="terminer">${ic("check")}Terminer</button></div>`;
+    return;
+  }
   const figes = [S.repos ? "récup " + mmss(Math.ceil(S.repos.reste / 1000)) : "",
                  S.chrono && S.chrono.pause !== undefined ? "chrono de la série " + mmss(Math.ceil(S.chrono.pause / 1000)) : ""]
     .filter(Boolean).join(" · ");
@@ -1561,7 +1657,13 @@ function dureeTexte(ms) {
 function finRepos() {
   clearInterval(minuteurRepos);
   couperDecompte();
-  if (etat.seance && etat.seance.repos) { etat.seance.repos = null; sauver(); }
+  const S = etat.seance;
+  if (S && S.repos) {
+    // La récup compte comme de l'activité jusqu'à sa fin (séance oubliée, voir finOubliee).
+    if (S.activite) S.activite = Math.max(S.activite, Math.min(Date.now(), S.repos.fin));
+    S.repos = null;
+    sauver();
+  }
   $repos.hidden = true;
   document.body.classList.remove("avec-repos");
 }
@@ -2686,7 +2788,7 @@ function vueRecap() {
 
   return `<button class="back" data-a="continuer">${ic("gauche", "sm")}Revenir à la séance</button>
     <div class="top"><div><h1>Récapitulatif</h1><p class="muted">${esc(S.titre)} · ${esc(nomSemaine(S.onglet).titre)}</p></div></div>
-    <div class="stats"><div><b class="tnum">${minutes} min</b><span>durée${pauses ? " · " + pauses + " min de pause retirées" : ""}</span></div>
+    <div class="stats"><div><b class="tnum">${minutes} min</b><span>durée${S.oubli ? " · arrêtée à " + heureTexte(S.pauseDebut) : ""}${pauses ? " · " + pauses + " min de pause retirées" : ""}</span></div>
       <div><b class="tnum">${c.faites}/${c.total}</b><span>séries</span></div>
       <div><b class="tnum ${rpes.length ? "txt-" + classeRPE(num(moy)) : ""}">${moy}</b><span>RPE moyen</span></div></div>
     ${rpeSeance}
@@ -3200,7 +3302,8 @@ const actions = {
   },
   "mot-felix": () => { etat.messageOuvert = !etat.messageOuvert; rendre(); },
   "reprendre": () => {
-    finirPause(true);                // « Reprendre la séance » de l'accueil vaut fin de pause
+    // « Reprendre la séance » de l'accueil vaut fin de pause ; séance oubliée : on demande d'abord.
+    if (!etat.seance || !etat.seance.oubli) finirPause(true);
     activerSon();
     naviguer("seance");
     if (etat.enLigne) preparerHorsLigne(etat.seance.ref, [etat.seance.ref], true);
@@ -3358,9 +3461,11 @@ const actions = {
   "prec": () => changerEtape(-1),
   "suiv": () => changerEtape(1),
   "terminer": () => {
-    finirPause(false);
     if (etat.seance.chrono) { couperDecompte(); etat.seance.chrono = null; }
     finRepos();
+    // Le temps s'arrête ici, pas à « Enregistrer » : un récap laissé ouvert gonflait la durée.
+    // Séance oubliée : déjà en pause depuis la dernière action, on garde cette heure.
+    mettreEnPause();
     sonFinSeance();
     sauver();
     if (etat.menu !== null) { etat.menu = null; history.replaceState({ vue: "seance" }, ""); }
@@ -3449,12 +3554,22 @@ function changerEtape(delta) {
   window.scrollTo(0, 0);
 }
 
+/** Toucher un bouton ou écrire pendant la séance : elle n'est pas oubliée. */
+function noterActivite() {
+  const S = etat.seance;
+  if (S && etat.vue === "seance" && !S.pauseDebut) { S.activite = Date.now(); sauver(); }
+}
+
 document.addEventListener("click", (ev) => {
   const el = ev.target.closest("[data-a]");
   if (!el || el.disabled) return;
   const fn = actions[el.dataset.a];
   if (!fn) return;
-  if (etat.vue === "seance") activerSon();
+  if (etat.vue === "seance") {
+    if (verifierOubli()) return;           // l'écran vient de changer sous le doigt
+    noterActivite();
+    activerSon();
+  }
   const d = Object.assign({}, el.dataset);
   ["i", "s", "v"].forEach((k) => { if (d[k] !== undefined) d[k] = Number(d[k]); });
   fn(d);
@@ -3464,6 +3579,7 @@ document.addEventListener("click", (ev) => {
 // validation du champ (on ne redessine pas pendant la frappe).
 document.addEventListener("input", (ev) => {
   const el = ev.target;
+  noterActivite();
   if (el.dataset.in === "form-comm" && etat.form) { etat.form.commentaire = el.value; return; }
   if (el.dataset.in === "video-question" && etat.menu && etat.menu.video) { etat.menu.video.question = el.value; return; }
   if (el.dataset.in === "comm" && etat.seance) {

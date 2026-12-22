@@ -401,7 +401,7 @@ function aideMuscles() {
     <p><b>Toucher un muscle</b> (sur le corps ou dans la liste) : son détail en bas, séance par séance.</p>
     <p><b>Les kilos soulevés</b> (séries × reps × charge) sont là pour information, ils ne changent pas le score. « /côté » et « /main » comptent double. « + barre » ajoute 20 kg (barre olympique). Le poids du corps ne compte pas.</p>
     <p><b>Le curseur « Voir dans »</b> avance le temps, jusqu'à ${COURBE_HEURES / 24} jours, comme si l'élève ne faisait plus rien : pour voir quand il sera prêt. La courbe au-dessus suit le muscle choisi.</p>
-    <p><b>Pas comptés :</b> les exos sans muscles dans le glossaire (colonne E) et ceux sans RPE.</p>
+    <p><b>Pas comptés :</b> les exos verts de la feuille (échauffement, mobilité), les exos sans muscles dans le glossaire (colonne E) et ceux sans RPE.</p>
   </div>`;
 }
 
