@@ -399,7 +399,7 @@ function aideMuscles() {
     <p><b>La récupération.</b> La fatigue baisse de moitié en ${dv("biceps")} pour les bras, épaules et abdos, ${dv("pectoraux")} pour les pecs, le dos et les trapèzes, ${dv("quadriceps")} pour les jambes et les lombaires. Un exo nouveau pour l'élève (pas fait depuis 3 semaines) récupère 1,5 fois plus lentement : courbatures.</p>
     <p><b>Le score</b>, de 0 à 1 : <span class="aide-etat" style="background:#3b3f47">prêt</span> sous ${virgule(FATIGUE.pret, 2)}, <span class="aide-etat" style="background:#8a4a28">récupère</span> jusqu'à ${virgule(FATIGUE.fatigue, 1)}, <span class="aide-etat" style="background:#f07a26;color:#17213a">fatigué</span> au-dessus.</p>
     <p><b>Toucher un muscle</b> (sur le corps ou dans la liste) : son détail en bas, séance par séance.</p>
-    <p><b>Les kilos soulevés</b> (séries × reps × charge) sont là pour information, ils ne changent pas le score. « /côté » et « /main » comptent double. La barre et le poids du corps ne sont pas comptés quand leur poids n'est pas écrit.</p>
+    <p><b>Les kilos soulevés</b> (séries × reps × charge) sont là pour information, ils ne changent pas le score. « /côté » et « /main » comptent double. « + barre » ajoute 20 kg (barre olympique). Le poids du corps ne compte pas.</p>
     <p><b>Le curseur « Voir dans »</b> avance le temps, jusqu'à ${COURBE_HEURES / 24} jours, comme si l'élève ne faisait plus rien : pour voir quand il sera prêt. La courbe au-dessus suit le muscle choisi.</p>
     <p><b>Pas comptés :</b> les exos sans muscles dans le glossaire (colonne E) et ceux sans RPE.</p>
   </div>`;
