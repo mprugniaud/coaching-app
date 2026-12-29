@@ -7,14 +7,17 @@
  *   GitHub vX.Y.Z du dépôt) : correctif → Y+1 ; nouvelle fonction → X+1, Y=0 ;
  *   gros changement → 2.0.0. (Avant le 2026-10-25 : ma-seance-v1…v20 = v1.0.0.)
  */
-const VERSION = "flx-v1.27.0";
+const VERSION = "flx-v1.28.0";
 const FICHIERS = [
   "./", "index.html", "style.css", "app.js", "coach.js", "muscles.js", "db.js", "sync.js", "demo.js",
   "manifest.webmanifest", "icon-192.png", "icon-512.png", "icon.svg", "favicon-32.png",
-  "apple-touch-icon.png", "fonts/inter.woff2", "fonts/archivo.woff2"
+  "apple-touch-icon.png", "badge-96.png", "fonts/inter.woff2", "fonts/archivo.woff2"
 ];
 
 importScripts("db.js", "sync.js");
+
+// Vidéos copiées à la réception d'une notification : temps laissé au plus.
+const VIDEOS_ANNONCE_MS = 2 * 60 * 1000;
 
 self.addEventListener("install", function (e) {
   // cache: "reload" : sinon le navigateur peut resservir l'ANCIEN fichier gardé
@@ -90,14 +93,36 @@ self.addEventListener("push", function (e) {
     body: m.corps || "",
     tag: m.tag || undefined,
     icon: "icon-192.png",
-    badge: "icon-192.png",
+    // Petite icône de la barre d'état d'Android : il n'en garde que la silhouette
+    // (transparence). L'icône pleine y donnait un carré blanc (2026-12-29).
+    badge: "badge-96.png",
     data: { url: m.url || "./" }
   });
   // Chiffre sur l'icône : les cartes à traiter (iOS 16.4+, Chrome installé).
   const badge = typeof m.badge === "number" && self.navigator.setAppBadge
     ? self.navigator.setAppBadge(m.badge).catch(function () {}) : Promise.resolve();
-  e.waitUntil(Promise.all([montrer, badge]));
+  // Élève, « nouvelle séance / nouvelle semaine » : le programme est relu tout de suite.
+  const programme = m.tag === "programme" ? prechargerApresAnnonce().catch(function () {}) : Promise.resolve();
+  e.waitUntil(Promise.all([montrer, badge, programme]));
 });
+
+/**
+ * Programme puis vidéos de la semaine en tête, gardés sur le téléphone dès la
+ * notification (v1.28.0) : la séance est là sans « Actualiser », y compris dans
+ * une salle sans réseau. Une app à l'écran copie elle-même les vidéos.
+ */
+async function prechargerApresAnnonce() {
+  const prog = await prechargerProgramme();          // sync.js
+  if (!prog) return;
+  const dire = function (message) {
+    return self.clients.matchAll({ type: "window", includeUncontrolled: true })
+      .then(function (cl) { cl.forEach(function (c) { c.postMessage(message); }); return cl; });
+  };
+  const fenetres = await dire({ programme: true });
+  if (fenetres.some(function (f) { return f.visibilityState === "visible"; })) return;
+  const copiees = await prechargerVideos(prog, Date.now() + VIDEOS_ANNONCE_MS);
+  if (copiees) await dire({ videos: copiees });
+}
 
 /*
  * Abonnement renouvelé par le navigateur (v1.16.1) : le nouveau est redonné au

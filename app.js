@@ -318,6 +318,9 @@ async function demarrer() {
       // Le service worker a vidé la file (Background Sync) : la page n'en sait
       // rien sinon, et la charge affichée resterait l'ancienne.
       if (e.data && e.data.envoyes) { apresEnvoi(); return; }
+      // Notification « nouvelle séance » : il a relu le programme (puis copié des vidéos).
+      if (e.data && e.data.programme) { programmeRecu(); return; }
+      if (e.data && e.data.videos) { rafraichirLocaux().then(() => { if (["accueil", "semaine", "apercu"].includes(etat.vue)) rendre(); }); return; }
       if (e.data && e.data.version) {
         etat.versionApp = e.data.version.replace("flx-", "");
         const el = document.getElementById("version");
@@ -528,6 +531,7 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible") return;
   verifierOubli();
   synchroniser();
+  relireAuRetour();
   if (etat.vue === "seance") garderEcran(!(etat.seance && etat.seance.pauseDebut));
 });
 
@@ -640,6 +644,36 @@ async function majProgramme(silencieux) {
 }
 
 /**
+ * Programme relu par le service worker à la réception d'une notification
+ * (prechargerProgramme, sync.js) : l'app ouverte l'affiche sans « Actualiser ».
+ */
+async function programmeRecu() {
+  if (!etat.config || etat.config.coach) return;
+  const rep = await kvGet("programme");
+  if (!rep || !rep.ok) return;
+  await rafraichirLocaux();
+  reporterCorrections(rep);
+  etat.prog = rep;
+  etat.majA = Date.now();
+  if (["accueil", "semaine", "apercu", "apercuExo"].includes(etat.vue)) rendre();
+  if (navigator.onLine) preparerSemaineEnCours(true);
+}
+
+/**
+ * Retour sur l'app restée ouverte en arrière-plan : le programme n'était relu
+ * qu'au démarrage, donc jamais dans ce cas (une notification touchée ramenait
+ * l'ancien programme, 2026-12-29). Pas pendant une séance : rien à y gagner.
+ */
+let relecture = false;
+function relireAuRetour() {
+  const c = etat.config;
+  if (relecture || !c || c.coach || c.demo || !navigator.onLine) return;
+  if (["seance", "recap", "config"].includes(etat.vue) || Date.now() - etat.majA < PROGRAMME_FRAIS) return;
+  relecture = true;
+  majProgramme(true).then(preparerSemaineEnCours).finally(() => { relecture = false; });
+}
+
+/**
  * La séance en cours garde sa copie des exos : on y reporte les liens et la
  * présence au Drive relus (un lien corrigé dans la feuille entre-temps).
  */
@@ -737,12 +771,7 @@ function telechargerVideo(yt) {
 }
 
 async function telechargerVideo_(yt) {
-  const r = await fetch(etat.config.url + "?api=video&cle=" + encodeURIComponent(etat.config.cle) +
-                        "&yt=" + encodeURIComponent(yt));
-  const rep = await r.json();
-  if (!rep.ok) throw new Error(rep.erreur);
-  const blob = await (await fetch("data:" + rep.mime + ";base64," + rep.base64)).blob();
-  await videoSet({ yt: yt, blob: blob, taille: blob.size, date: Date.now() });
+  await copierVideo(etat.config, yt);     // sync.js (partagé avec le service worker)
   etat.videos.add(yt);
 }
 
