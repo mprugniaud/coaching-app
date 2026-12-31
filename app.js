@@ -159,6 +159,9 @@ function rpeRempli(v) {
   return s !== "" && s !== "0";
 }
 
+// Nom à montrer : `affiche` vient du serveur quand la case de la feuille ne porte qu'un lien
+// (« Bretzel Stretch - YouTube », « YouTube », une adresse). `nom` reste celui de la feuille : il sert à retrouver la ligne.
+const nomExo = (x) => (x && (x.affiche || x.nom)) || "";
 const nomCle = (n) => String(n || "").toLowerCase().replace(/\s*-\s*youtube\s*$/, "").replace(/\s+/g, " ").trim();
 
 /** « S4 (19/10-25/10) » → {titre: "S4", dates: "19/10 – 25/10"}. */
@@ -1024,7 +1027,7 @@ function apresSerie(s) {
   const sec = Math.max(0, ...groupe.map((x) => x.recupSec || 0));
   if (!sec) return;
   const prochain = reste ? null : S.etapes[S.etape + 1][0];
-  const suite = reste ? "Série suivante" : "Ensuite : " + S.exos[prochain].nom;
+  const suite = reste ? "Série suivante" : "Ensuite : " + nomExo(S.exos[prochain]);
   demarrerRepos(sec, suite, prochain);
 }
 
@@ -1207,7 +1210,7 @@ async function enregistrerSeance() {
   etat.historique[S.ref] = {
     date: Date.now(), duree: envoi.duree, rpePied: envoi.rpePied,
     exos: S.exos.map((x, k) => ({
-      ligne: x.ligne, nom: x.nom, saute: x.saute, raison: x.raison, rpe: x.rpe, resume: resumeSets(x),
+      ligne: x.ligne, nom: x.nom, affiche: x.affiche, saute: x.saute, raison: x.raison, rpe: x.rpe, resume: resumeSets(x),
       commentaire: envoi.exos[k].commentaire
     }))
   };
@@ -1305,7 +1308,7 @@ function demarrerRepos(sec, suite, prochain) {
 function blocSuite(R) {
   const x = R.prochain != null && etat.seance.exos[R.prochain];
   if (!x) return `<div class="suivant">${esc(R.suite)}</div>`;
-  return `<div class="suivant">Ensuite</div><div class="suite-exo"><b>${esc(x.nom)}</b>
+  return `<div class="suivant">Ensuite</div><div class="suite-exo"><b>${esc(nomExo(x))}</b>
     <div class="chips">${chipsExo(x)}</div></div>`;
 }
 
@@ -1454,7 +1457,7 @@ function afficherChrono() {
     <div class="anneau"><svg viewBox="0 0 150 150"><circle class="fond" cx="75" cy="75" r="66"/>
       <circle class="prog" cx="75" cy="75" r="66" stroke-dasharray="${P}" stroke-dashoffset="0"/></svg>
       <div class="temps"></div></div>
-    <div class="suivant">${esc(x.nom)} · série ${C.s + 1}</div>
+    <div class="suivant">${esc(nomExo(x))} · série ${C.s + 1}</div>
     <div class="row">${boutons}</div>`;
   const $t = $repos.querySelector(".temps");
   const $p = $repos.querySelector(".prog");
@@ -2124,7 +2127,7 @@ function afficherEnvoiDemo(envoi) {
   const el = document.getElementById("demo-envoi");
   if (!el || !envoi) return;
   el.innerHTML = `<h2>Dernier envoi (démo)</h2><div class="liste recap">
-    ${envoi.exos.map((x) => `<div class="item"><div class="grow"><b>${esc(x.nom)}</b>
+    ${envoi.exos.map((x) => `<div class="item"><div class="grow"><b>${esc(nomExo(x))}</b>
       ${x.commentaire ? `<p class="comm">📱 ${esc(x.commentaire)}</p>` : ""}</div>
       <span class="badge">${x.rpe ? "RPE " + esc(x.rpe) : "—"}</span></div>`).join("")}</div>`;
 }
@@ -2210,7 +2213,7 @@ function vueApercu() {
       const comm = h ? h.commentaire : x.commentaire;
       const rpe = h ? (h.rpe || "") : x.rpe;
       liste += `<div class="item" style="cursor:pointer" data-a="voir-exo" data-i="${i}"><span class="num">${n}</span>
-        <div class="grow"><p class="trunc" style="font-weight:500">${esc(x.nom)}</p><p class="xs muted">${esc(detail)}</p>
+        <div class="grow"><p class="trunc" style="font-weight:500">${esc(nomExo(x))}</p><p class="xs muted">${esc(detail)}</p>
           ${fait ? `<p class="xs ${fait === "aucune série" ? "subtle" : ""}" style="margin-top:2px">${ic(fait === "aucune série" || (h && h.saute) ? "x" : "check", "sm")} ${esc(fait)}</p>` : ""}
           ${faite && comm ? `<p class="xs subtle" style="margin-top:2px">${esc(comm.indexOf("📱") === -1 && h ? "📱 " + comm : comm)}</p>` : ""}</div>
         ${x.lien && !(x.yt && etat.videos.has(x.yt)) ? `<span class="subtle" title="Vidéo pas sur le téléphone">${ic("sansvideo", "sm")}</span>` : ""}
@@ -2258,7 +2261,7 @@ function vueApercuExo() {
   return `<button class="back" data-a="retour">${ic("gauche", "sm")}${esc(s.titre)}</button>
     <div class="etape">Exercice ${i + 1} / ${s.exos.length}${etape.length > 1 ? ` <span class="badge accent">${etape.length === 2 ? "Superset" : "Circuit"}</span>` : ""}</div>
     <div class="exo">${blocMedia(x)}
-      <div class="exo-titre"><h2>${esc(x.nom)}</h2></div>
+      <div class="exo-titre"><h2>${esc(nomExo(x))}</h2></div>
       <div class="chips">${chipsExo(x)}</div>
       ${x.consigne ? `<p class="consigne">${esc(x.consigne)}</p>` : ""}
       ${historiqueExo(x, t.semaine.onglet)}
@@ -2306,7 +2309,7 @@ function blocMedia(x) {
   // sert qu'à ça : une vidéo du Drive se télécharge, et marche ensuite sans réseau.
   if (x.yt && !x.video && etat.enLigne) {
     return `<div class="media"><iframe class="lecteur-yt" src="https://www.youtube-nocookie.com/embed/${esc(x.yt)}?rel=0&playsinline=1"
-        title="${esc(x.nom)}" allow="encrypted-media; picture-in-picture; fullscreen" referrerpolicy="strict-origin-when-cross-origin"></iframe></div>
+        title="${esc(nomExo(x))}" allow="encrypted-media; picture-in-picture; fullscreen" referrerpolicy="strict-origin-when-cross-origin"></iframe></div>
       <p class="xs subtle mt"><a href="${esc(x.lien)}" target="_blank" rel="noopener">Ouvrir sur YouTube</a> si la vidéo ne se lance pas</p>`;
   }
   const encours = etat.telechargements["v-" + x.yt];
@@ -2343,7 +2346,7 @@ function historiqueExo(x, onglet) {
 
 function carteExo(x, i, lettre) {
   const S = etat.seance;
-  const titre = `<div class="exo-titre"><h2>${lettre ? `<span class="lettre">${lettre}</span>` : ""}${esc(x.nom)}</h2>
+  const titre = `<div class="exo-titre"><h2>${lettre ? `<span class="lettre">${lettre}</span>` : ""}${esc(nomExo(x))}</h2>
     <button class="btn icon" data-a="menu" data-i="${i}" aria-label="Options">${ic("plusieurs")}</button></div>`;
 
   if (x.saute) {
@@ -2424,7 +2427,7 @@ function feuilleRPE(m) {
   const actuel = pied ? num((h && h.rpePied) || s.rpePied)
     : t ? num((exoHistorique(h, x) || x).rpe) : x.rpe;
   return `<div class="voile" data-a="menu-fermer"><div class="feuille" data-a="rien">
-    <div class="poignee"></div><div class="titre">${esc(pied ? "RPE de la séance" : x.nom)}<br><span class="xs muted">1 facile · 10 max</span></div>
+    <div class="poignee"></div><div class="titre">${esc(pied ? "RPE de la séance" : nomExo(x))}<br><span class="xs muted">1 facile · 10 max</span></div>
     <div class="rpe">${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((v) =>
       `<button class="${actuel === v ? "on" : ""}" data-a="${actuel === v ? "menu-fermer" : "rpe-choisir"}" data-v="${v}">${v}</button>`).join("")}</div>
     <button data-a="menu-fermer">${ic("x")}Annuler</button></div></div>`;
@@ -2674,7 +2677,7 @@ function feuilleProgramme() {
     const repere = etat_ === "fait" ? ic(x.saute ? "sauter" : "check", "sm")
       : `<span class="num">${n + 1}${etape.length > 1 ? String.fromCharCode(65 + k) : ""}</span>`;
     return `<button class="${etat_}" data-a="aller-etape" data-v="${n}">${repere}
-      <span class="grow">${esc(x.nom)}</span><span class="xs muted tnum">${esc(x.saute ? "sauté" : resume(x))}</span></button>`;
+      <span class="grow">${esc(nomExo(x))}</span><span class="xs muted tnum">${esc(x.saute ? "sauté" : resume(x))}</span></button>`;
   }).join("")).join("");
   return `<div class="voile" data-a="menu-fermer"><div class="feuille programme" data-a="rien">
     <div class="poignee"></div><div class="titre">${esc(S.titre)} · ${S.etapes.length} exercices</div>
@@ -2697,7 +2700,7 @@ function vueMenu() {
   const x = etat.seance && etat.seance.exos[etat.menu];
   if (!x) return "";
   return `<div class="voile" data-a="menu-fermer"><div class="feuille" data-a="rien">
-    <div class="poignee"></div><div class="titre">${esc(x.nom)}</div>
+    <div class="poignee"></div><div class="titre">${esc(nomExo(x))}</div>
     <button data-a="serie-plus" data-i="${etat.menu}">${ic("plus")}Ajouter une série</button>
     ${!x.saute && !x.avecPoids && x.poidsPrevu === null ? `<button data-a="noter-poids" data-i="${etat.menu}">${ic("plus")}Noter un poids</button>` : ""}
     ${x.lien && etat.enLigne ? `<button data-a="youtube" data-i="${etat.menu}">${ic("lien")}Voir sur YouTube</button>` : ""}
@@ -2807,7 +2810,7 @@ function vueRecap() {
     const comm = commentaireExo(x);
     const badge = x.saute ? '<span class="badge">Sauté</span>'
       : S.type !== "salle" ? "" : boutonRPE(x.rpe, `data-i="${i}"`);
-    return `<div class="item"><div class="grow"><p style="font-weight:500">${esc(x.nom)}</p>
+    return `<div class="item"><div class="grow"><p style="font-weight:500">${esc(nomExo(x))}</p>
       ${comm ? `<p class="comm">📱 ${esc(comm)}</p>` : ""}</div>${badge}</div>`;
   }).join("");
 
